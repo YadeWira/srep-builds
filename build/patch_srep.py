@@ -1607,13 +1607,61 @@ static volatile int partial_done = 0;   // reset by srep_run for each call""",
         marker="a block must hold whole chunks",
     )
 
+    # --- 44. Closed standard descriptors become the null device --------------
+    # 3.99, ytool issue #1 (FreeArc). FreeArc runs a "<stdin> <stdout>"
+    # compressor with stderr closed. The next file srep opened took descriptor
+    # 2 -- srep-data.tmp, the copy of stdin -- and every progress line went
+    # into the data: the archive failed its checksums on decode, and srep had
+    # said nothing and exited 0. The program (not libsrep, which writes to the
+    # handles it is given) now opens the null device on a closed 0, 1 or 2
+    # before anything else.
+    ok &= apply(
+        srep,
+        "closed std descriptors: null device (helper)",
+        "static void clear_window_title()",
+        """#ifndef SREP_LIB
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+// ytool patch: a closed standard descriptor is the null device
+static void open_closed_std_descriptors()
+{
+#ifdef _WIN32
+  HANDLE h = GetStdHandle (STD_ERROR_HANDLE);
+  if (h == NULL  ||  h == INVALID_HANDLE_VALUE  ||  _fileno(stderr) < 0  ||  _get_osfhandle(_fileno(stderr)) < 0)
+    freopen ("NUL", "w", stderr);
+#else
+  for (int fd = 0;  fd <= 2;  fd++)
+    if (fcntl (fd, F_GETFD) < 0)
+    {
+      int h = open ("/dev/null", fd == 0? O_RDONLY : O_WRONLY);
+      if (h >= 0  &&  h != fd)   dup2 (h, fd),  close (h);
+    }
+#endif
+}
+#endif
+
+static void clear_window_title()""",
+        marker="a closed standard descriptor is the null device",
+    )
+    ok &= apply(
+        srep,
+        "closed std descriptors: null device (call)",
+        "int main (int argc, char **argv)\n{\n",
+        "int main (int argc, char **argv)\n{\n#ifndef SREP_LIB\n  open_closed_std_descriptors();   // ytool patch: before any file is opened\n#endif\n",
+        marker="ytool patch: before any file is opened",
+    )
+
     # --- 14. Version ------------------------------------------------------------
     ok &= apply(
         srep,
-        "version: SREP 3.98",
+        "version: SREP 3.99",
         'char *program_version     = "SREP 3.93a beta", *program_date = "October 11, 2014";',
-        'char *program_version     = "SREP 3.98 (3.93a + ytool fixes)", *program_date = "November 27, 2026";',
-        marker="SREP 3.98",
+        'char *program_version     = "SREP 3.99 (3.93a + ytool fixes)", *program_date = "December 2, 2026";',
+        marker="SREP 3.99",
     )
 
     return 0 if ok else 1

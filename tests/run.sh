@@ -200,7 +200,7 @@ $S64 -m3f -hash= "$W/one.bin" "$W/h.s" >/dev/null 2>&1 && bad "-hash= (empty) ac
 # wrong meaning. -s1.5 is still an interval.
 $S64 -m3f -s1e6 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && bad "-s1e6 accepted as an interval" || ok
 $S64 -m3f -s1.5 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && ok || bad "-s1.5 (interval) rejected"
-banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 3.98"* ]] && ok || bad "version string"
+banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 3.99"* ]] && ok || bad "version string"
 
 echo "== command line (patch 18)"
 $S64 --help 2>&1 | grep -q "Exit codes" && ok || bad "--help"
@@ -334,6 +334,19 @@ done
 head -c $(( $(wc -c < "$W/a.idx") / 2 )) "$W/a.idx" > "$W/b.idx"; mv "$W/b.idx" "$W/a.idx"
 $S64 -d -index="$W/a.idx" "$W/a.s" "$W/a.out" >/dev/null 2>&1
 [ $? -ne 0 ] && [ -f "$W/a.idx" ] && [ ! -f "$W/a.out" ] && ok || bad "-index: a short index fails, keeps the index, leaves no output"
+
+echo "== closed stderr (FreeArc <stdin> <stdout>)"
+# 3.99: with descriptor 2 closed, srep-data.tmp took it and srep's messages
+# went into the data (exit 0, archive failing its checksums on decode)
+# (-m3 without f decodes from a file only: its matches follow the data)
+for m in -m3f -m3 -m5f; do
+  $S64 $m - - < "$W/dups12m.bin" > "$W/ce.s" 2>&- \
+    && $S64 -d "$W/ce.s" - < /dev/null > "$W/ce.out" 2>&- && cmp -s "$W/dups12m.bin" "$W/ce.out" && ok \
+    || bad "closed stderr $m: archive does not decode"
+  [ $m = -m3 ] && continue
+  $S64 -d - - < "$W/ce.s" > "$W/ce.out" 2>&- && cmp -s "$W/dups12m.bin" "$W/ce.out" && ok \
+    || bad "closed stderr $m: does not decode through pipes"
+done
 
 echo "== golden archives (made by Linux x86-64, decoded here)"
 python3 - "$W" <<'PY'

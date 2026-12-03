@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.99 — 2026-12-02
+
+Same archive format. One fix:
+
+- **A closed stderr corrupted the archive** (Linux, macOS). FreeArc runs a
+  `<stdin> <stdout>` compressor with stderr closed (ytool issue #1). The next file srep
+  opened, `srep-data.tmp` (the copy of stdin), took descriptor 2, and every progress line
+  went into the data: srep exited 0 and the archive failed its checksums on decode. srep
+  now opens the null device on a closed stdin, stdout or stderr before anything else.
+  Windows was not affected (its C runtime does not reuse those descriptors; checked
+  under FreeArc 0.67). libsrep is unchanged: it writes to the handles it is given.
+
 ## 3.98 — 2026-11-27
 
 Same archive format. A bug-fix release: the encoder was fuzzed (random options
