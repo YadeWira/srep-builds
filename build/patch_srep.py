@@ -1655,13 +1655,75 @@ static void clear_window_title()""",
         marker="ytool patch: before any file is opened",
     )
 
+    # --- 45. -m6 .. -m9 read as a size ----------------------------------------
+    # srep has methods -m0 .. -m5. Anything else after -m fell back to the
+    # -m<BYTES> option, so "-m9" (or OSREP's "-m6") compressed with the default
+    # method and "keep no match longer than 9 bytes in memory", exit 0, without
+    # a word. A single digit, with or without the f/o suffix, is a method: one
+    # that does not exist is an error. -m<BYTES> with a unit is unchanged.
+    ok &= apply(
+        srep,
+        "-m6 .. -m9: no such method",
+        """      if (errcode)  {errcode = 0;  maximum_save = parseMem (argv[1]+2, &errcode, 'b');}""",
+        """      // ytool patch: -m<digit>[f|o] outside 0..5 is a method that does not exist
+      if (errcode  &&  (argv[1][2]=='x'  ||  (isdigit(argv[1][2])  &&  (argv[1][3]==0  ||  ((argv[1][3]=='f' || argv[1][3]=='o')  &&  argv[1][4]==0)))))
+        error (ERROR_CMDLINE, "%s: srep has the methods -m0 .. -m5 (-mx = -m5), each with an optional f or o", argv[1]);
+      if (errcode)  {errcode = 0;  maximum_save = parseMem (argv[1]+2, &errcode, 'b');}""",
+        marker="outside 0..5 is a method that does not exist",
+    )
+
+    # --- 46. -hash= with an unknown name -----------------------------------------
+    # "-hash=foo" said only "Invalid option: -hash=foo". It names the hashes now.
+    ok &= apply(
+        srep,
+        "-hash=: unknown hash names the ones there are",
+        """      selected_hash = hash_by_name(argv[1]+6, errcode);
+""",
+        """      selected_hash = hash_by_name(argv[1]+6, errcode);
+      if (errcode)  error (ERROR_CMDLINE, "%s: no such hash; srep has %s (-hash- for none)", argv[1], HASH_LIST);   // ytool patch: unknown hash
+""",
+        marker="ytool patch: unknown hash",
+    )
+
+    # --- 47. Long options with two dashes ---------------------------------------
+    # --seed=, --verify, --recompress take two dashes and -temp=, -index=,
+    # -hash= one; OSREP spells it --temp=. "--temp=DIR" was "Invalid option".
+    # Every long option takes either now (the one-dash spelling stays).
+    ok &= apply(
+        srep,
+        "long options with two dashes",
+        """    if (strequ(argv[1],"--info"))        argv[1] = (char*)"-i";
+""",
+        """    if (strequ(argv[1],"--info"))        argv[1] = (char*)"-i";
+    {  // ytool patch: --temp= etc. as well as -temp=
+      static const char *two_dashes[] = {"--temp=", "--index=", "--hash=", "--hash-", "--vmfile=", "--vmblock=", "--mem", "--delete", "--mmap", "--nommap", "--slp", "--rem", NULL};
+      for (int k=0;  two_dashes[k];  k++)
+        if (start_with (argv[1], two_dashes[k]))  {argv[1]++;  break;}
+    }
+""",
+        marker="ytool patch: --temp= etc.",
+    )
+
+    # --- 48. -s1.5gb read as a progress interval ----------------------------------
+    # Patch 13 made a value with a dot the progress interval, so "-s1.5gb" (a
+    # size) became an interval of 1.5 s and the size was the default, silently.
+    # Only digits and a dot are an interval now; "-s1.5gb" goes to the size,
+    # which does not take fractions: an error, not a wrong meaning.
+    ok &= apply(
+        srep,
+        "-s<X.Y> is an interval only with digits",
+        """(start_with(argv[1],"-s") && strchr(argv[1],'.'))   /* ytool patch: '1e6' is a size */""",
+        """(start_with(argv[1],"-s") && strchr(argv[1],'.') && strspn(argv[1]+2,"0123456789.")==strlen(argv[1]+2))   /* ytool patch: '1e6' is a size; '1.5gb' too */""",
+        marker="'1.5gb' too",
+    )
+
     # --- 14. Version ------------------------------------------------------------
     ok &= apply(
         srep,
-        "version: SREP 3.99",
+        "version: SREP 4.00",
         'char *program_version     = "SREP 3.93a beta", *program_date = "October 11, 2014";',
-        'char *program_version     = "SREP 3.99 (3.93a + ytool fixes)", *program_date = "December 2, 2026";',
-        marker="SREP 3.99",
+        'char *program_version     = "SREP 4.00 (3.93a + ytool fixes)", *program_date = "December 4, 2026";',
+        marker="SREP 4.00",
     )
 
     return 0 if ok else 1

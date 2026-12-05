@@ -1,5 +1,21 @@
 # Changelog
 
+## 4.00 — 2026-12-04
+
+Same archive format, and the same bytes as 3.99. The command line no longer takes a
+wrong option silently:
+
+- **`-m6` .. `-m9` were read as a size.** srep has the methods `-m0` .. `-m5`; anything
+  else after `-m` fell to `-m<BYTES>`, so `-m9` (or OSREP's `-m6`) compressed with the
+  default method and "keep no match longer than 9 bytes", exit 0. A single digit, with
+  or without `f`/`o`, is a method now, and one that does not exist is an error (exit 2).
+- **`-hash=foo`** says which hashes there are, not just "Invalid option".
+- **Long options take two dashes too**: `--temp=`, `--index=`, `--hash=`, `--hash-`,
+  `--vmfile=`, `--vmblock=`, `--mem`, `--delete`, `--mmap`, `--slp`, as OSREP spells
+  `--temp=`. The one-dash spelling stays.
+- **`-s1.5gb` was a progress interval** (1.5 s), with the input size left at 25 GB.
+  Only digits and a dot are an interval now; `-s1.5gb` is an error.
+
 ## 3.99 — 2026-12-02
 
 Same archive format. One fix:

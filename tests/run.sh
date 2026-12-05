@@ -200,7 +200,21 @@ $S64 -m3f -hash= "$W/one.bin" "$W/h.s" >/dev/null 2>&1 && bad "-hash= (empty) ac
 # wrong meaning. -s1.5 is still an interval.
 $S64 -m3f -s1e6 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && bad "-s1e6 accepted as an interval" || ok
 $S64 -m3f -s1.5 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && ok || bad "-s1.5 (interval) rejected"
-banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 3.99"* ]] && ok || bad "version string"
+banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 4.00"* ]] && ok || bad "version string"
+
+echo "== 4.00: -m6..-m9, -hash= names, two dashes, -s1.5gb (patches 45-48)"
+for m in -m6 -m9 -m7f -m8o -mxz; do
+  $S64 $m "$W/dups12m.bin" "$W/m.s" >/dev/null 2>&1; [ $? -eq 2 ] && [ ! -f "$W/m.s" ] && ok || bad "$m: not an error (exit 2)"
+done
+for m in -mx -mxf -m0 -m5o; do rt "$S64" "$S64" "$m" dups12m.bin; done
+rt "$S64" "$S64" "-m3f -m100mb" dups12m.bin
+hf="$($S64 -m3f -hash=foo "$W/one.bin" "$W/h.s" 2>&1)"; [[ "$hf" == *sha512* ]] && ok || bad "-hash=foo does not name the hashes"
+rt "$S64" "$S64" "-m3f --hash=sha1" dups12m.bin
+rt "$S64" "$S64" "-m3f --hash-" dups12m.bin
+$S64 -m3f "--temp=$W/t2.tmp" - - < "$W/dups12m.bin" > "$W/t2.s" 2>/dev/null \
+  && $S64 -d "$W/t2.s" "$W/t2.out" >/dev/null 2>&1 && cmp -s "$W/dups12m.bin" "$W/t2.out" && ok || bad "--temp= not accepted"
+$S64 -m3f -s1.5gb "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && bad "-s1.5gb taken as an interval" || ok
+$S64 -m3f -s0.5 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && ok || bad "-s0.5 (interval) rejected"
 
 echo "== command line (patch 18)"
 $S64 --help 2>&1 | grep -q "Exit codes" && ok || bad "--help"

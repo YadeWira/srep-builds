@@ -1,10 +1,10 @@
 # srep-builds
 
 Personal builds of **SREP**, the huge-dictionary LZ77 preprocessor by **Bulat
-Ziganshin**: version **3.99**, which is SREP 3.93a beta (October 11, 2014) with
+Ziganshin**: version **4.00**, which is SREP 3.93a beta (October 11, 2014) with
 fixes, more platforms and a newer command line. The archive format is unchanged.
 Built for [ytool](https://github.com/YadeWira/ytool), which runs srep as an
-external program for `-dd1`..`-dd5`.
+external program for `-srep` (`-dd1`..`-dd5`).
 
 | Component | Status |
 |---|---|
@@ -77,6 +77,11 @@ reading stdin need `-s<size>`: without it srep assumes 25 GB and asks for more
 memory than a 32-bit process has.
 
 ## What changed since 3.93a
+
+**4.00**
+- The command line no longer takes a wrong option silently: `-m6`..`-m9` are errors (they
+  were a size), `-s1.5gb` is a size error (it was a progress interval), `-hash=foo` names
+  the hashes, and long options take one dash or two (`--temp=`).
 
 **3.99**
 - A closed stderr (FreeArc's `<stdin> <stdout>` mode) no longer corrupts the archive on

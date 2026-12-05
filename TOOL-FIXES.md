@@ -265,6 +265,20 @@ library's errors are exceptions); `CDC_Global` and the decoder's memory manager 
 their own; the second handle on the input is closed. 50 rounds: RSS flat, descriptors
 constant, LSan reports nothing.
 
+## 15. The command line said yes to what it did not understand (4.00)
+
+A review of the options, for ytool's `-srep:m#:...` syntax, found four places where
+srep read an option as something else, or said too little:
+
+| Command | 3.99 | 4.00 |
+|---|---|---|
+| `-m9`, `-m6f` (patch 45) | method 3, and `-m<BYTES>` = 9 bytes; exit 0 | error, exit 2: methods are `-m0` .. `-m5` |
+| `-hash=foo` (patch 46) | `Invalid option: -hash=foo` | names the hashes srep has |
+| `--temp=F`, `--hash=`, `--mem...` (patch 47) | `Invalid option` | the same as `-temp=F` etc. |
+| `-s1.5gb` (patch 48) | a progress interval of 1.5 s; size left at 25 GB | error: a size does not take fractions |
+
+`-m<BYTES>` with a unit (`-m100mb`) and `-s0.5` (an interval) work as before.
+
 ## Limitation that remains, and is not fixable from here
 
 `-m1`, `-m2` and the other suffixes-less methods write an **index-LZ** footer (format
