@@ -279,6 +279,15 @@ srep read an option as something else, or said too little:
 
 `-m<BYTES>` with a unit (`-m100mb`) and `-s0.5` (an interval) work as before.
 
+## 16. A block above 8 MB through a pipe (4.01)
+
+The archive does not record `-b`. 3.98 (patch 42) reads the first block's size from a
+file before allocating, but a pipe cannot be read ahead, so `srep -d - -` stopped with
+"decode with that -b" on anything made with `-b` above 8 MB. That is how ytool runs srep:
+`-srep:m3:b16mb` made a `.ytp` that did not decode. Patch 49 grows the buffers to the
+block's size when a larger block comes (up to 1 GB, the limit of patch 42), so the same
+archive decodes from a file or a pipe without repeating `-b`.
+
 ## Limitation that remains, and is not fixable from here
 
 `-m1`, `-m2` and the other suffixes-less methods write an **index-LZ** footer (format

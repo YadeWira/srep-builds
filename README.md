@@ -1,7 +1,7 @@
 # srep-builds
 
 Personal builds of **SREP**, the huge-dictionary LZ77 preprocessor by **Bulat
-Ziganshin**: version **4.00**, which is SREP 3.93a beta (October 11, 2014) with
+Ziganshin**: version **4.01**, which is SREP 3.93a beta (October 11, 2014) with
 fixes, more platforms and a newer command line. The archive format is unchanged.
 Built for [ytool](https://github.com/YadeWira/ytool), which runs srep as an
 external program for `-srep` (`-dd1`..`-dd5`).
@@ -77,6 +77,10 @@ reading stdin need `-s<size>`: without it srep assumes 25 GB and asks for more
 memory than a 32-bit process has.
 
 ## What changed since 3.93a
+
+**4.01**
+- A block above 8 MB (`-b16mb`) decodes through a pipe: the archive does not record
+  `-b`, and srep stopped with "decode with that -b" (ytool decodes through a pipe).
 
 **4.00**
 - The command line no longer takes a wrong option silently: `-m6`..`-m9` are errors (they

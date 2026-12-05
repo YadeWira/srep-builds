@@ -1717,13 +1717,35 @@ static void clear_window_title()""",
         marker="'1.5gb' too",
     )
 
+    # --- 49. A block above 8mb through a pipe -----------------------------------
+    # Patch 42 reads the block size from a file before decoding; through a pipe
+    # it could not, and an archive made with -b16mb failed ("decode with that
+    # -b"). ytool decodes srep through a pipe, so -srep:...:b16mb made a .ytp
+    # that did not decode. Now the buffers grow to the block's size (up to 1gb,
+    # like patch 42) when a larger block comes.
+    ok &= apply(
+        srep,
+        "decode: buffers grow for a larger block",
+        """      if (origsize1>bufsize)                                                         error (ERROR_COMPRESSION, "Decompression problem: uncompressed block size is %u bytes""",
+        """      if (origsize1 > bufsize  &&  origsize1 <= 1*gb)   // ytool patch: grow for a larger block (-b above 8mb through a pipe)
+      {
+        bufsize = origsize1;
+        compbufsize = bufsize + sizeof(STAT)*(MAX_HEADER_SIZE+MAX_HASH_SIZE+FUTURELZ_MAX_STATS_PER_BLOCK(bufsize));
+        buf = srep_own_array (new char[compbufsize]);
+        out = srep_own_array (new char[bufsize]);
+        if (!INDEX_LZ)  statbuf = statptr = (STAT*)buf;
+      }
+      if (origsize1>bufsize)                                                         error (ERROR_COMPRESSION, "Decompression problem: uncompressed block size is %u bytes""",
+        marker="grow for a larger block",
+    )
+
     # --- 14. Version ------------------------------------------------------------
     ok &= apply(
         srep,
-        "version: SREP 4.00",
+        "version: SREP 4.01",
         'char *program_version     = "SREP 3.93a beta", *program_date = "October 11, 2014";',
-        'char *program_version     = "SREP 4.00 (3.93a + ytool fixes)", *program_date = "December 4, 2026";',
-        marker="SREP 4.00",
+        'char *program_version     = "SREP 4.01 (3.93a + ytool fixes)", *program_date = "December 4, 2026";',
+        marker="SREP 4.01",
     )
 
     return 0 if ok else 1

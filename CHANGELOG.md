@@ -1,5 +1,16 @@
 # Changelog
 
+## 4.01 — 2026-12-04
+
+Same archive format and bytes as 4.00. One fix:
+
+- **A block above 8 MB did not decode through a pipe.** The archive does not record
+  `-b`; 3.98 read the first block's size from a file before decoding, but through a pipe
+  srep still stopped with "decode with that -b". ytool decodes srep through a pipe, so
+  `-srep:...:b16mb` (or `-dd5 -spb16mb`) made a `.ytp` that did not decode. The buffers
+  now grow to the block's size (up to 1 GB, as from a file) when a larger block comes.
+  The library too.
+
 ## 4.00 — 2026-12-04
 
 Same archive format, and the same bytes as 3.99. The command line no longer takes a

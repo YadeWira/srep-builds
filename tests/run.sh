@@ -200,7 +200,7 @@ $S64 -m3f -hash= "$W/one.bin" "$W/h.s" >/dev/null 2>&1 && bad "-hash= (empty) ac
 # wrong meaning. -s1.5 is still an interval.
 $S64 -m3f -s1e6 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && bad "-s1e6 accepted as an interval" || ok
 $S64 -m3f -s1.5 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && ok || bad "-s1.5 (interval) rejected"
-banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 4.00"* ]] && ok || bad "version string"
+banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 4.01"* ]] && ok || bad "version string"
 
 echo "== 4.00: -m6..-m9, -hash= names, two dashes, -s1.5gb (patches 45-48)"
 for m in -m6 -m9 -m7f -m8o -mxz; do
@@ -215,6 +215,13 @@ $S64 -m3f "--temp=$W/t2.tmp" - - < "$W/dups12m.bin" > "$W/t2.s" 2>/dev/null \
   && $S64 -d "$W/t2.s" "$W/t2.out" >/dev/null 2>&1 && cmp -s "$W/dups12m.bin" "$W/t2.out" && ok || bad "--temp= not accepted"
 $S64 -m3f -s1.5gb "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && bad "-s1.5gb taken as an interval" || ok
 $S64 -m3f -s0.5 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && ok || bad "-s0.5 (interval) rejected"
+
+echo "== 4.01: a block above 8mb decodes through a pipe (patch 49)"
+for m in -m1f -m3f -m5f -m3o; do for b in 16mb 100mb; do
+  $S64 $m -b$b "$W/dups12m.bin" "$W/bp.s" >/dev/null 2>&1 \
+    && $S64 -d - - < "$W/bp.s" > "$W/bp.out" 2>/dev/null && cmp -s "$W/dups12m.bin" "$W/bp.out" && ok \
+    || bad "$m -b$b: does not decode through a pipe"
+done; done
 
 echo "== command line (patch 18)"
 $S64 --help 2>&1 | grep -q "Exit codes" && ok || bad "--help"
@@ -331,10 +338,9 @@ for o in "-m3 -l256 -c16" "-m3 -l512 -c64" "-m3f -l64 -c32" "-m3 -l100" "-m4 -l1
 done
 # -b without a unit is mb; 100000mb wrapped the 32-bit size (patch 42)
 rm -f "$W/a.s" "$W/a.out"; $S64 -m3 -b100000 "$W/far.bin" "$W/a.s" >/dev/null 2>&1; [ $? -eq 2 ] && [ ! -f "$W/a.s" ] && ok || bad "-b100000 (mb) is refused"
-# blocks above 8mb through a pipe: the error names the -b to use (patch 42)
+# blocks above 8mb through a pipe: the error named the -b to use (patch 42);
+# since 4.01 the buffers grow and it decodes (patch 49, cases below)
 rm -f "$W/a.s"; $S64 -m3f -b16mb "$W/dups12m.bin" "$W/a.s" >/dev/null 2>&1
-hint="$($S64 -d - - < "$W/a.s" 2>&1 >/dev/null)"   # exit 4 by design: not in a pipeline (pipefail)
-echo "$hint" | grep -q 'decode with that -b' && ok || bad "-b16mb through a pipe: no hint"
 $S64 -d -b16mb - - < "$W/a.s" > "$W/a.out" 2>/dev/null && cmp -s "$W/dups12m.bin" "$W/a.out" && ok || bad "-b16mb through a pipe with -b16mb"
 # -index (patches 31-33): every container, files and pipes; a failed decode keeps the index
 for m in -m0 -m1 -m3 -m5 -m1f -m3f -m5f -m3o -m5o; do
