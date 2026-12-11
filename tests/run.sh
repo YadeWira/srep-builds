@@ -200,7 +200,7 @@ $S64 -m3f -hash= "$W/one.bin" "$W/h.s" >/dev/null 2>&1 && bad "-hash= (empty) ac
 # wrong meaning. -s1.5 is still an interval.
 $S64 -m3f -s1e6 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && bad "-s1e6 accepted as an interval" || ok
 $S64 -m3f -s1.5 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && ok || bad "-s1.5 (interval) rejected"
-banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 4.01"* ]] && ok || bad "version string"
+banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 4.02"* ]] && ok || bad "version string"
 
 echo "== 4.00: -m6..-m9, -hash= names, two dashes, -s1.5gb (patches 45-48)"
 for m in -m6 -m9 -m7f -m8o -mxz; do
@@ -272,6 +272,16 @@ if [ -n "$WINE" ] && [ "$QUICK" != quick ]; then
       rt "$S64" "$WINE $DIST/$exe" "$m" dups12m.bin
     done
     rt "$WINE $DIST/$exe" "$WINE $DIST/$exe" "-m3f -hash=sha1" dups12m.bin
+    # 4.02 (patch 50): names in any script, through the W API; -temp= too
+    U="$W/u 日本 ñ 😀"; mkdir -p "$U"; cp "$W/dups12m.bin" "$U/in é.bin"
+    rm -f "$U/a 日本.s" "$U/o Ж.bin"
+    $WINE "$DIST/$exe" -m3f "-temp=$U/t ñ.tmp" "$U/in é.bin" "$U/a 日本.s" >/dev/null 2>&1 \
+      && $WINE "$DIST/$exe" -d "$U/a 日本.s" "$U/o Ж.bin" >/dev/null 2>&1 \
+      && cmp -s "$W/dups12m.bin" "$U/o Ж.bin" && [ ! -e "$U/t ñ.tmp" ] \
+      && ok || bad "$exe: names in any script (patch 50)"
+    $WINE "$DIST/$exe" -m3f "$U/in é.bin" "$U/in é.bin" >/dev/null 2>&1 \
+      && bad "$exe: same file under a non-ASCII name accepted" || ok
+    rm -rf "$U"
   done
 fi
 

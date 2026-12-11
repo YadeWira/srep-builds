@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.02 — 2026-12-10
+
+Same archive format and bytes as 4.01. One fix, Windows only:
+
+- **File names in any script.** srep read its command line in the ANSI code page and
+  opened files with `fopen`, so on a Western Windows a name in Japanese, Cyrillic, Greek or
+  with an emoji (`D:\juegos\日本\x.bin`) could not be opened ("Can't open ..."). The
+  program now reads its command line in Unicode, and every name it opens, removes, compares
+  or checks (input, output, `-temp=`, `-index=`, `-vmfile=`, `-delete`) goes through the
+  Unicode API. Checked on Windows 10, 7 (x64 and x86) and XP (x86).
+- **The library** takes names in UTF-8. A name that is not valid UTF-8 is read in the ANSI
+  code page, as before, so callers of 4.01 (ytool 0.9.9n) keep working.
+
 ## 4.01 — 2026-12-04
 
 Same archive format and bytes as 4.00. One fix:

@@ -288,6 +288,18 @@ file before allocating, but a pipe cannot be read ahead, so `srep -d - -` stoppe
 block's size when a larger block comes (up to 1 GB, the limit of patch 42), so the same
 archive decodes from a file or a pipe without repeating `-b`.
 
+## 17. File names in any script on Windows (4.02)
+
+srep's `main` took `argv` as the C runtime builds it, in the ANSI code page, and opened its
+files with `fopen`: a character outside that code page became `?`, and srep said "Can't
+open". ytool 0.9.9n works around it (relative names, the ANSI code page or 8.3 names for the
+library), but srep run by hand, or the library with a folder named in Japanese on a drive
+without 8.3 names, still failed. Patch 50 rebuilds `argv` in UTF-8 from
+`GetCommandLineW` and sends every name through the W API (`_wfopen`, `_wremove`,
+`_wstati64`, `CreateFileW` for the same-file check, `SetConsoleTitleW`). The library takes
+UTF-8, and a name that is not valid UTF-8 is read in the ANSI code page, so a 4.01 caller
+keeps working.
+
 ## Limitation that remains, and is not fixable from here
 
 `-m1`, `-m2` and the other suffixes-less methods write an **index-LZ** footer (format

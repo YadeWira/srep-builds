@@ -1739,13 +1739,140 @@ static void clear_window_title()""",
         marker="grow for a larger block",
     )
 
+    # --- 50. Windows: file names in any script ----------------------------------
+    # 4.02. srep took its arguments in the ANSI code page (main's argv) and
+    # opened files with fopen: a name outside that code page ("D:\juegos\日本")
+    # could not be opened, and the library, given UTF-8 by its caller, failed
+    # even with an accent or an ñ. The program now reads its command line with
+    # GetCommandLineW, as UTF-8; every name srep opens, removes, compares or
+    # stats goes through the W API. A name that is not valid UTF-8 is read in
+    # the ANSI code page, as before: a library caller older than 4.02 (ytool
+    # 0.9.9n) passes that. ASCII names are the same either way.
+    ok &= apply(
+        srep,
+        "windows names: UTF-8 through the W API (helpers)",
+        "// ytool patch: true if both names are one existing file\n",
+        """#ifdef _WIN32
+// ytool patch: names in any script (UTF-8, else the ANSI code page) through the W API
+#include <windows.h>
+#include <shellapi.h>
+static wchar_t *srep_u8w (const char *s)
+{
+  if (!s)  return NULL;
+  UINT cp = CP_UTF8;  DWORD fl = MB_ERR_INVALID_CHARS;
+  int n = MultiByteToWideChar (cp, fl, s, -1, NULL, 0);
+  if (n <= 0)  {cp = CP_ACP;  fl = 0;  n = MultiByteToWideChar (cp, fl, s, -1, NULL, 0);}
+  if (n <= 0)  return NULL;
+  wchar_t *w = (wchar_t*) malloc (n * sizeof(wchar_t));
+  if (w)  MultiByteToWideChar (cp, fl, s, -1, w, n);
+  return w;
+}
+static FILE *srep_u8_fopen (const char *name, const char *mode)
+{
+  wchar_t wm[8];  int i;
+  for (i = 0;  mode[i] && i < 7;  i++)  wm[i] = mode[i];
+  wm[i] = 0;
+  wchar_t *w = srep_u8w (name);
+  FILE *f = w? _wfopen (w, wm) : NULL;
+  free (w);
+  return f;
+}
+static int srep_u8_remove (const char *name)
+{
+  wchar_t *w = srep_u8w (name);
+  int r = w? _wremove (w) : -1;
+  free (w);
+  return r;
+}
+static int srep_u8_stati64 (const char *name, struct _stati64 *st)
+{
+  wchar_t *w = srep_u8w (name);
+  int r = w? _wstati64 (w, st) : -1;
+  free (w);
+  return r;
+}
+static HANDLE srep_u8_open_existing (const char *name)
+{
+  wchar_t *w = srep_u8w (name);
+  HANDLE h = w? CreateFileW (w, 0, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL) : INVALID_HANDLE_VALUE;
+  free (w);
+  return h;
+}
+static void srep_u8_title (const char *title)
+{
+  wchar_t *w = srep_u8w (title);
+  if (w)  EnvSetConsoleTitle (w);
+  free (w);
+}
+#define fopen(n,m)              srep_u8_fopen (n,m)
+#define remove(n)               srep_u8_remove (n)
+#define EnvSetConsoleTitleA(t)  srep_u8_title (t)
+#endif
+// ytool patch: true if both names are one existing file
+""",
+        marker="names in any script (UTF-8, else the ANSI code page)",
+    )
+    ok &= apply(
+        srep,
+        "windows names: same_file through the W API",
+        """  HANDLE ha = CreateFileA (a, 0, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  if (ha == INVALID_HANDLE_VALUE)  return false;
+  HANDLE hb = CreateFileA (b, 0, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);""",
+        """  HANDLE ha = srep_u8_open_existing (a);   // ytool patch: any script
+  if (ha == INVALID_HANDLE_VALUE)  return false;
+  HANDLE hb = srep_u8_open_existing (b);""",
+        marker="srep_u8_open_existing (a);",
+    )
+    ok &= apply(
+        srep,
+        "windows names: stat of the input before",
+        "_stati64 (finame, &input_before)==0;",
+        "srep_u8_stati64 (finame, &input_before)==0;   // ytool patch: any script",
+        marker="srep_u8_stati64 (finame, &input_before)",
+    )
+    ok &= apply(
+        srep,
+        "windows names: stat of the input after",
+        "_stati64 (finame, &input_after)==0;",
+        "srep_u8_stati64 (finame, &input_after)==0;   // ytool patch: any script",
+        marker="srep_u8_stati64 (finame, &input_after)",
+    )
+    ok &= apply(
+        srep,
+        "windows names: the command line as UTF-8",
+        "  open_closed_std_descriptors();   // ytool patch: before any file is opened\n#endif\n",
+        """  open_closed_std_descriptors();   // ytool patch: before any file is opened
+#endif
+#if defined(_WIN32) && !defined(SREP_LIB)
+  {  // ytool patch: the command line in UTF-8, not in the ANSI code page
+    int wn = 0;
+    wchar_t **wa = CommandLineToArgvW (GetCommandLineW(), &wn);
+    char **u = wa? (char**) calloc (wn+1, sizeof(char*)) : NULL;
+    if (u)
+    {
+      for (int i = 0;  i < wn;  i++)
+      {
+        int n = WideCharToMultiByte (CP_UTF8, 0, wa[i], -1, NULL, 0, NULL, NULL);
+        u[i] = (char*) malloc (n > 0? n : 1);
+        if (!u[i])  {u = NULL;  break;}
+        if (n <= 0)  u[i][0] = 0;
+        else         WideCharToMultiByte (CP_UTF8, 0, wa[i], -1, u[i], n, NULL, NULL);
+      }
+      if (u)  argc = wn,  argv = u;
+    }
+  }
+#endif
+""",
+        marker="the command line in UTF-8, not in the ANSI code page",
+    )
+
     # --- 14. Version ------------------------------------------------------------
     ok &= apply(
         srep,
-        "version: SREP 4.01",
+        "version: SREP 4.02",
         'char *program_version     = "SREP 3.93a beta", *program_date = "October 11, 2014";',
-        'char *program_version     = "SREP 4.01 (3.93a + ytool fixes)", *program_date = "December 4, 2026";',
-        marker="SREP 4.01",
+        'char *program_version     = "SREP 4.02 (3.93a + ytool fixes)", *program_date = "December 10, 2026";',
+        marker="SREP 4.02",
     )
 
     return 0 if ok else 1
