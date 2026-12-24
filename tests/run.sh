@@ -281,7 +281,8 @@ for t in 1 8; do   # the pipe stays open: the error must not wait for more input
   s=$(date +%s); { head -c 16777216 "$W/big16.bin"; sleep 8; } | { $S64 -m3 -t$t -temp="$W/po.tmp" - /dev/full >/dev/null 2>&1; echo $? $(( $(date +%s) - s )) > "$W/po.txt"; }
   read -r r d < "$W/po.txt"; [ "$r" = 3 ] && [ "$d" -lt 6 ] && ok || bad "-t$t, output full and the input pipe open: exit $r after $d s"
 done
-left="$( { $S64 -m3f -temp="$W/po.tmp" - - >/dev/null 2>&1; wc -c; } < "$W/near.bin" | tr -d ' ')"; [ "$left" = 0 ] && ok || bad "a file as stdin is not left at its end"
+# cat: BSD wc -c gives the size of the file, wherever it is read up to
+left="$( { $S64 -m3f -temp="$W/po.tmp" - - >/dev/null 2>&1; cat | wc -c; } < "$W/near.bin" | tr -d ' ')"; [ "$left" = 0 ] && ok || bad "a file as stdin is not left at its end"
 $S64 -m4 "$W/dups12m.bin" "$W/ft.s" >/dev/null 2>&1   # a damaged block list in the footer
 python3 -c "import sys;p=sys.argv[1];b=bytearray(open(p,'rb').read());b[-28:-24]=b'\xf0\xff\xff\x7f';open(p,'wb').write(b)" "$W/ft.s"
 for c in "-d $W/ft.s $W/ft.out" "-i $W/ft.s"; do $S64 $c >/dev/null 2>&1; r=$?; [ $r = 4 ] && ok || bad "$c, damaged footer: exit $r"; done
