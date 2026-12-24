@@ -1,7 +1,7 @@
 # srep-builds
 
 Personal builds of **SREP**, the huge-dictionary LZ77 preprocessor by **Bulat
-Ziganshin**: version **4.02**, which is SREP 3.93a beta (October 11, 2014) with
+Ziganshin**: version **4.03**, which is SREP 3.93a beta (October 11, 2014) with
 fixes, more platforms and a newer command line. The archive format is unchanged.
 Built for [ytool](https://github.com/YadeWira/ytool), which runs srep as an
 external program for `-srep` (`-dd1`..`-dd5`).
@@ -77,6 +77,13 @@ reading stdin need `-s<size>`: without it srep assumes 25 GB and asks for more
 memory than a 32-bit process has.
 
 ## What changed since 3.93a
+
+**4.03**
+- `-m3`, `-m4` and `-m5` search with several threads (`-t<N>`; all the cores, up to 16, by
+  default; from 4 threads in `-m3` and 8 in `-m4`/`-m5`, 5 with `-c` below 256): with `-l64`,
+  1.7 times faster with 8 threads and 2.6 with 16, less with the default `-l`, for
+  150-300 MB more memory. The archives are the same bytes as with one thread and as 4.02's.
+- A crash with a small `-l` and data that repeats one place very many times.
 
 **4.02**
 - Windows: file names in any script (Japanese, Cyrillic, emoji...), for the program and the
@@ -174,7 +181,7 @@ many threads; the same seed giving the same archive; damaged and truncated
 archives failing with a non-zero exit; the option and command-line fixes; the
 32-bit, arm64 and Windows builds against the 64-bit one, both ways; the XP
 import table; golden archives from Linux x86-64; and a probe build that holds the
-digest race open; damaged headers and a short fuzz pass (`build/fuzz.py`). 288 checks
+digest race open; damaged headers and a short fuzz pass (`build/fuzz.py`). 545 checks
 with every build present.
 
 [ciBadge]: https://github.com/YadeWira/srep-builds/actions/workflows/ci.yml/badge.svg "Continuous Integration"

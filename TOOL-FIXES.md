@@ -196,7 +196,8 @@ critical path; what remains is the main loop, bound by memory latency (a random 
 of the bit array per position, then the hash table), not by instructions. It is
 sequential because every chunk enters the table while the same block is searched:
 splitting a block across threads would change which matches are found (still a valid
-archive, but other bytes). Nothing was changed.
+archive, but other bytes). Nothing was changed. (4.03 found a way that keeps the bytes:
+section 18.)
 
 ## 12. libsrep: srep inside another process (3.97)
 
@@ -299,6 +300,44 @@ without 8.3 names, still failed. Patch 50 rebuilds `argv` in UTF-8 from
 `_wstati64`, `CreateFileW` for the same-file check, `SetConsoleTitleW`). The library takes
 UTF-8, and a name that is not valid UTF-8 is read in the ANSI code page, so a 4.01 caller
 keeps working.
+
+## 18. Several threads in `-m3`..`-m5`, with the same bytes (4.03)
+
+Patches 51-56 and `build/compress_mt.cpp`. The search cannot be split (section 11), but
+most of its work is finding out that a position has no match. Threads do that part for a
+block while the main thread is on the previous one: digests, slice and chunk hashes, the
+marks in the bit array, and then a filter that keeps the positions whose chunk may be in
+the table. The main thread walks the block as before, looks up only those, and takes every
+decision in the same order. The filter may keep too much, never too little; what that
+needs, each found by comparing archives with 4.02's:
+
+- chunks of the blocks in flight, not in the table yet, are in a bitmap of their own,
+  by the part of the hash that the table compares;
+- `-m4`/`-m5` accept a chunk by its hash, so a position that the bit array would have
+  ruled out *at that moment* must stay out: the main thread keeps the exact bit array;
+- in `-m4`/`-m5` the filter goes on past an empty slot, that the main thread may fill.
+
+Old data is read with `pread` where there is one: one call instead of two. On a pipe it
+fails, and srep reads as before (`tests/run.sh` has real pipes for it, not only `< file`).
+
+A slice of a block with more than half of its positions worth a look is left to the main
+thread. `-t1`, too few threads
+(under 4 in `-m3`, under 8 in `-m4`/`-m5`, 5 with `-c` below 256: the filter takes about
+twice the CPU of the whole old search), blocks above 64 MB (16 MB in 32 bits), `-a0`, `-c` below 8,
+`-a` above an eighth of `-c` and lack of memory
+use the search of 4.02. So does a block after one that was mostly matches: the main thread
+jumps over them, and the threads, that look at every position, made it up to 6 times slower.
+
+An error (disk full, closed pipe) stops and joins the threads before anything they use is
+freed. srep needs one of the threads; without room for the others it works without them.
+
+## 19. More matches from one block than its buffer took (4.03)
+
+In `f` and index-LZ archives, matches are stored with the block they copy *from*, in a buffer
+for one match per 16 bytes of block. Nothing limits how many matches copy from one block:
+with `-l16` and data that repeats the same 64 KB, `-m4 -b64kb` wrote past the end of it and
+crashed (found by the fuzzer for section 18; 4.02 crashes too). Patch 57 makes the buffer
+grow, and the decoder's as well, for the `f` archives whose list passes its old limit.
 
 ## Limitation that remains, and is not fixable from here
 

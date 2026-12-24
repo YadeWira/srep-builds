@@ -1,5 +1,32 @@
 # Changelog
 
+## 4.03 — 2026-12-24
+
+Same archive format, and the same bytes as 4.02 with any number of threads.
+
+- **`-m3`, `-m4` and `-m5` use several threads** (with `f`, `o` or none; all the cores by
+  default, up to 16; `-t<N>` sets how many). Threads hash each block ahead and leave the
+  main thread only the positions that can match; it takes every decision in the order it
+  always did, so the archive does not change. How much faster depends on the data: from
+  nothing on a short file with the default `-l` to 1.7 times (8 threads) and 2.6 times (16) with `-l64`. It takes
+  more memory: about 150-300 MB with the default 8 MB blocks.
+- With few threads the filter costs more than it saves, so `-m3` uses it from `-t4`, and `-m4`
+  and `-m5` from `-t8` (`-t5` when the hash chunk, `-c`, is below 256: by default `-l` below 256 in `-m4`
+  and below 512 in `-m5`). Below that, the search is 4.02's, and
+  so it is for what the threads cannot do: blocks above 64 MB
+  (16 MB in the 32-bit builds), `-a0`, `-c` below 8, `-a` above an eighth of `-c`, or not enough memory.
+- **A crash fixed**, older than these builds: with a small `-l` and data that repeats one
+  place very many times, the second pass wrote past the end of a buffer ("double free",
+  crash): `-m3` to `-m5`, with `f` or no suffix; `o` has no second pass. The archives that
+  crashed it with `f` may need srep 4.03 to decode; the ones without suffix do not.
+- **The library** frees everything a failed compression took, and removes the output and
+  temporary files when it runs out of memory.
+- Damaged index-LZ footers are an error (exit 4); `-i` crashed on some.
+- **Known, older than 4.03**: with `-index=`, a disk that fills up on the very last write of
+  the index is not noticed (exit 0), so do not combine it with `-delete`. Ctrl-C while
+  compressing can end in a crash instead of exit 3, more often than in 4.02 with a very small `-b`.
+- `-m0`, `-m1`, `-m2` are as fast as before, and so is decompression.
+
 ## 4.02 — 2026-12-10
 
 Same archive format and bytes as 4.01. One fix, Windows only:

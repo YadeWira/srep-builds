@@ -74,6 +74,13 @@ for m in 1 2 3 4 5; do for f in $FILES; do
 done; done
 compgen -G "$W/srep-data*.tmp" >/dev/null && bad "pipe encode left srep-data*.tmp in the working directory"
 
+# The cases above give srep a file as its stdin, that it can seek. A real pipe it can't.
+for m in 0 1 2 3 4 5; do for t in 1 8; do for f in $FILES; do
+  cat "$W/$f" | $S64 -m${m}f -t$t -temp="$W/t.tmp" - - 2>/dev/null | cat > "$W/p.s"
+  cat "$W/p.s" | $S64 -d - - 2>/dev/null | cat > "$W/p.out"
+  [ -s "$W/p.s" ] && cmp -s "$W/$f" "$W/p.out" && ok || bad "real pipe -m${m}f -t$t $f"
+done; done; done
+
 echo "== hashes"
 for h in vmac md5 sha1 sha512 siphash; do rt "$S64" "$S64" "-m3f -hash=$h" dups12m.bin; done
 rt "$S64" "$S64" "-m3f -hash-" dups12m.bin
@@ -200,7 +207,7 @@ $S64 -m3f -hash= "$W/one.bin" "$W/h.s" >/dev/null 2>&1 && bad "-hash= (empty) ac
 # wrong meaning. -s1.5 is still an interval.
 $S64 -m3f -s1e6 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && bad "-s1e6 accepted as an interval" || ok
 $S64 -m3f -s1.5 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && ok || bad "-s1.5 (interval) rejected"
-banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 4.02"* ]] && ok || bad "version string"
+banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 4.03"* ]] && ok || bad "version string"
 
 echo "== 4.00: -m6..-m9, -hash= names, two dashes, -s1.5gb (patches 45-48)"
 for m in -m6 -m9 -m7f -m8o -mxz; do
@@ -222,6 +229,72 @@ for m in -m1f -m3f -m5f -m3o; do for b in 16mb 100mb; do
     && $S64 -d - - < "$W/bp.s" > "$W/bp.out" 2>/dev/null && cmp -s "$W/dups12m.bin" "$W/bp.out" && ok \
     || bad "$m -b$b: does not decode through a pipe"
 done; done
+
+echo "== 4.03: -m3..-m5 on several threads give the archives of one thread (patches 51-57)"
+# near.bin: chunks that differ only in their last bytes, so only in the low bits
+# of their hash: a candidate dropped by a worker thread would show here
+python3 - "$W/near.bin" "$W/far.bin" <<'PY'
+import random, sys
+random.seed(403); o = bytearray()
+while len(o) < 9 << 20:
+    q = random.choice([16, 32, 64, 128, 512]); p = random.randbytes(q)
+    for _ in range(random.randrange(100, 20000)):
+        o += p[:-1] + bytes([random.randrange(256)]) if random.random() < .8 else random.randbytes(q)
+    if random.random() < .5: k = random.randrange(len(o)); o += o[k:k + 1000000]
+open(sys.argv[1], 'wb').write(o + open(sys.argv[2], 'rb').read())
+PY
+MTS="$(printf 'a5%.0s' $(seq 32))"
+mt() { # program, options, file: same bytes with -t1 and -t2, -t5, -t8; the last one decodes
+  SREP_SEED_HEX=$MTS $1 $2 -t1 "$W/$3" "$W/mt1.s" >/dev/null 2>&1 || { bad "-t1 $2 $3: exit $?"; return; }
+  for t in 2 5 8; do
+    SREP_SEED_HEX=$MTS $1 $2 -t$t "$W/$3" "$W/mt.s" >/dev/null 2>&1 && cmp -s "$W/mt1.s" "$W/mt.s" || { bad "-t$t $2 $3: not the archive of -t1"; return; }
+  done
+  $S64 -d "$W/mt.s" "$W/mt.out" >/dev/null 2>&1 && cmp -s "$W/$3" "$W/mt.out" && ok || bad "$2 $3: does not decode"
+}
+for f in near.bin dups12m.bin; do
+  for o in -m3f -m4f -m5f -m3 -m5o "-m3f -l64" "-m5f -l64" "-m4 -l32" "-m4 -c16" "-m5 -c16 -b1mb" "-m4 -l100 -b300kb" "-m3 -b64kb" "-m5f -l512 -a4 -b64kb" "-m4 -l4096 -b1mb -d4mb" "-m3f -hash=sha1"; do
+    mt "$S64" "$o" $f; done
+  [ -n "$S32" ] && for o in -m3f -m5f "-m4 -c16" "-m5f -l64"; do mt "$S32" "$o" $f; done
+done
+[ "$QUICK" != quick ] && [ -n "$WINE" ] && for exe in srep.exe srep-x86.exe; do
+  [ -f "$DIST/$exe" ] && for o in -m3f -m5f "-m4 -c16"; do mt "$WINE $DIST/$exe" "$o" near.bin; done; done
+for t in 1 8; do SREP_SEED_HEX=$MTS $S64 -m5f -l64 -s64mb -t$t -temp="$W/mt.tmp" - - < "$W/near.bin" > "$W/mtp$t.s" 2>/dev/null; done
+cmp -s "$W/mtp1.s" "$W/mtp8.s" && [ -s "$W/mtp1.s" ] && ok || bad "from stdin: -t8 is not the archive of -t1"
+
+cat "$W/near.bin" "$W/dups12m.bin" | head -c 16777216 > "$W/big16.bin"
+echo "== 4.03: errors with several threads end the program, they don't hang it"
+if [ -w /dev/full ] && command -v timeout >/dev/null; then
+  for i in 1 2 3 4 5 6 7 8; do for o in "-m3 -t4 -b1mb" "-m5f -t8" "-m3f -t8 -b64kb" "-m3f -t1"; do
+    timeout 60 $S64 $o "$W/near.bin" /dev/full >/dev/null 2>&1; r=$?; [ $r = 3 ] && ok || bad "$o, output disk full: exit $r"
+  done; done
+  for o in "-m3 -t4" "-m5f -t8 -b1mb" "-m3f -t8 -b64kb"; do
+    cat "$W/near.bin" | timeout 60 $S64 $o -s64mb -temp=/dev/full - "$W/df.s" >/dev/null 2>&1; r=$?; [ $r = 3 ] && ok || bad "$o, temporary disk full: exit $r"
+  done
+  for t in 1 2 3 5 8; do   # room for t more threads: fewer than asked for, or none
+    ( u=$(ps -eL -o user= | grep -c "^$(id -un | cut -c1-7)"); ulimit -u $((u + t)) 2>/dev/null
+      timeout 60 $S64 -m5f -t8 "$W/near.bin" "$W/nt.s" >/dev/null 2>&1 ); r=$?
+    [ $r != 124 ] && ok || bad "room for $t threads: hung"
+  done
+fi
+
+for t in 1 8; do   # the pipe stays open: the error must not wait for more input
+  s=$(date +%s); { head -c 16777216 "$W/big16.bin"; sleep 8; } | { $S64 -m3 -t$t -temp="$W/po.tmp" - /dev/full >/dev/null 2>&1; echo $? $(( $(date +%s) - s )) > "$W/po.txt"; }
+  read -r r d < "$W/po.txt"; [ "$r" = 3 ] && [ "$d" -lt 6 ] && ok || bad "-t$t, output full and the input pipe open: exit $r after $d s"
+done
+left="$( { $S64 -m3f -temp="$W/po.tmp" - - >/dev/null 2>&1; wc -c; } < "$W/near.bin" | tr -d ' ')"; [ "$left" = 0 ] && ok || bad "a file as stdin is not left at its end"
+$S64 -m4 "$W/dups12m.bin" "$W/ft.s" >/dev/null 2>&1   # a damaged block list in the footer
+python3 -c "import sys;p=sys.argv[1];b=bytearray(open(p,'rb').read());b[-28:-24]=b'\xf0\xff\xff\x7f';open(p,'wb').write(b)" "$W/ft.s"
+for c in "-d $W/ft.s $W/ft.out" "-i $W/ft.s"; do $S64 $c >/dev/null 2>&1; r=$?; [ $r = 4 ] && ok || bad "$c, damaged footer: exit $r"; done
+
+echo "== 4.03: more matches from one block than its buffer took (patch 57)"
+python3 - "$W/many.bin" <<'PY'
+import random, sys
+random.seed(57); a = random.randbytes(65536); o = bytearray(a)
+while len(o) < 6000000: k = random.randrange(0, 65536 - 48) & ~15; o += a[k:k + 48] + random.randbytes(3)
+open(sys.argv[1], 'wb').write(o)
+PY
+for o in "-m4 -l16 -b64kb" "-m4f -l16 -b64kb" "-m5f -l16 -b64kb -t1" "-m3f -l16 -b64kb"; do rt "$S64" "$S64" "$o" many.bin; [ -n "$S32" ] && rt "$S32" "$S32" "$o" many.bin; done
+$S64 -m4f -l16 -b64kb "$W/many.bin" "$W/a.s" >/dev/null 2>&1; $S64 -d - - < "$W/a.s" 2>/dev/null | cmp -s "$W/many.bin" - && ok || bad "many matches: does not decode through a pipe"
 
 echo "== command line (patch 18)"
 $S64 --help 2>&1 | grep -q "Exit codes" && ok || bad "--help"
@@ -287,7 +360,7 @@ fi
 
 if [ "$QUICK" != quick ]; then
   echo "== digest race (patch 8): a probe build holds the window open"
-  P="$W/probe"; mkdir -p "$P" && cp -a "$ROOT/Makefile" "$ROOT/Compression" "$P/"
+  P="$W/probe"; mkdir -p "$P" && cp -a "$ROOT/Makefile" "$ROOT/Compression" "$P/" && cp "$ROOT/build/compress_mt.cpp" "$P/Compression/SREP/"
   python3 build/patch_srep.py "$P" >/dev/null
   PO="-O3 -DSREP_RACE_PROBE -include unistd.h"
   case "$(uname -m)" in x86_64|i?86) PO="$PO -msse2" ;; esac

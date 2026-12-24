@@ -1866,13 +1866,546 @@ static void srep_u8_title (const char *title)
         marker="the command line in UTF-8, not in the ANSI code page",
     )
 
+    # --- 4.03: -m3..-m5 on several threads --------------------------------------
+    # Patches 51-57. build/compress_mt.cpp (copied into the tree by build.sh) does
+    # the search; these connect it. The archives are the same bytes as with -t1.
+    ok &= apply(
+        os.path.join(root, "Compression", "MultiThreading.h"),
+        "56: threads are joined (1)",
+        """    // Finish b/g threads and free resources
+    void finish()
+    {
+        for (int i=0; i<NumThreads; i++) {
+            Job job = {0};
+            Task task = {job, NULL};
+            WorkerQueue.Put(task);
+            WorkerThreadFinished.Wait();
+        }
+""",
+        """    // Did the system give us any thread?
+    bool any_thread()  {for (int i=0; i<NumThreads; i++)  if (WorkerThreadsPtr[i].IsCreated())  return true;  return false;}
+
+    // Finish b/g threads and free resources
+    void finish()
+    {
+        for (int i=0; i<NumThreads; i++) {
+            if (!WorkerThreadsPtr[i].IsCreated())  continue;
+            Job job = {0};
+            Task task = {job, NULL};
+            WorkerQueue.Put(task);
+            WorkerThreadFinished.Wait();
+        }
+        for (int i=0; i<NumThreads; i++)  WorkerThreadsPtr[i].Wait();   // they still used the events freed below
+""",
+        marker='// Did the system give us any thread?',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "MultiThreading.h"),
+        "56: threads are joined (2)",
+        """    WorkerQueue  .SetSize (MaxJobs+1);   // +1 for a NULL job signalling thread to finish
+    FinishedQueue.SetSize (MaxJobs);
+    FreeEvents   .SetSize (MaxJobs);
+""",
+        """    if (WorkerQueue  .SetSize (MaxJobs+1)    // +1 for a NULL job signalling thread to finish
+     || FinishedQueue.SetSize (MaxJobs)
+     || FreeEvents   .SetSize (MaxJobs))
+        return -1;
+""",
+        marker='if (WorkerQueue  .SetSize (MaxJobs+1)    // +1 for a NULL job signalling thread to finish',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "hash_table.cpp"),
+        "51: hash table for several threads (1)",
+        """    slicehash.prepare_buffer (offset, buf, size);
+  }
+
+
+  // A quick first probe using bitarr[]
+  template <unsigned ACCELERATOR>  void prefetch_check_match_possibility (HashValue hash)  {if    (ACCELERATOR!=0)  prefetch(bitarr[hash>>bitshift]);}
+  template <unsigned ACCELERATOR>  bool check_match_possibility          (HashValue hash)  {return ACCELERATOR!=0?          (bitarr[hash>>bitshift]  &  (1<<(size_t(hash)&(CHAR_BIT-1)))) : true;}
+  template <unsigned ACCELERATOR>  void mark_match_possibility           (HashValue hash)  {if    (ACCELERATOR!=0)           bitarr[hash>>bitshift]  |=  1<<(size_t(hash)&(CHAR_BIT-1));}
+""",
+        """    slicehash.prepare_buffer (offset, buf, size);
+  }
+
+
+  // prepare_buffer() for a part of the block, with a digest of its own thread
+  void prepare_slice (Offset offset, char *buf, int size, VDigest &digest)
+  {
+    if (PRECOMPUTE_DIGESTS) {
+      Chunk curchunk = offset/L;
+      for (char *p = buf;  (buf+size)-p >= L;  p += L)
+        digest.compute (p, L, &digestarr[curchunk++]);
+    }
+    slicehash.prepare_buffer (offset, buf, size);
+  }
+  void mark_atomic (HashValue hash)
+  {
+    BYTE bit = 1<<(size_t(hash)&(CHAR_BIT-1)),  *p = &bitarr[hash>>bitshift];
+    if (!(__atomic_load_n (p, __ATOMIC_RELAXED) & bit))  __atomic_fetch_or (p, bit, __ATOMIC_RELAXED);
+  }
+  // A quick first probe using bitarr[]
+  template <unsigned ACCELERATOR>  void prefetch_check_match_possibility (HashValue hash)  {if    (ACCELERATOR!=0)  prefetch(bitarr[hash>>bitshift]);}
+  template <unsigned ACCELERATOR>  bool check_match_possibility          (HashValue hash)  {return ACCELERATOR!=0?          (bitarr[hash>>bitshift]  &  (1<<(size_t(hash)&(CHAR_BIT-1)))) : true;}
+  template <unsigned ACCELERATOR>  void mark_match_possibility           (HashValue hash)  {if    (ACCELERATOR!=0)           bitarr[hash>>bitshift]  |=  1<<(size_t(hash)&(CHAR_BIT-1));}
+""",
+        marker='// prepare_buffer() for a part of the block, with a digest of its own thread',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "hash_table.cpp"),
+        "51: hash table for several threads (2)",
+        """#define speed_opt                     true                                 /* true: don't use slicehash to try >1 match in -m5 */
+
+""",
+        """#define speed_opt                     true                                 /* true: don't use slicehash to try >1 match in -m5 */
+
+  // Other threads: false if find_match0() can't find this hash among the chunks added so far
+  bool may_have (BigHash index)
+  {
+    size_t h = first_hash_slot(index);  int limit = MAX_HASH_CHAIN;  Chunk saved_hash = chunkarr_value(index,0);
+    // -m4/-m5: go on after an empty slot. The main thread may fill it before its own look-up, that then
+    // goes on to a chunk with nearly the same hash, stored there by another chain
+    for (Chunk value;  ((value = __atomic_load_n (&chunkarr[hash_index(h)], __ATOMIC_ACQUIRE)) != NOT_FOUND  ||  !COMPARE_DIGESTS)  &&  --limit;  )
+    {
+      if (value != NOT_FOUND  &&  get_hash(value) == saved_hash  &&  hasharr[get_chunk(value)] == stored_hash(index))  return true;
+      h++, ((limit&3)==0) && (h=next_hash_slot(index,h));
+    }
+    return false;
+  }
+
+""",
+        marker="// Other threads: false if find_match0() can't find this hash among the chunks added so far",
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "hash_table.cpp"),
+        "51: hash table for several threads (3)",
+        """    chunkarr[hash_index(h)] = chunkarr_value(index,curchunk);
+""",
+        """    __atomic_store_n (&chunkarr[hash_index(h)], chunkarr_value(index,curchunk), __ATOMIC_RELEASE);
+""",
+        marker='__atomic_store_n (&chunkarr[hash_index(h)], chunkarr_value(index,curchunk), __ATOMIC_RELEASE);',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "hash_table.cpp"),
+        "51: hash table for several threads (4)",
+        """    prefetch(chunkarr[hash_index(h)]);
+""",
+        """    prefetch(chunkarr[hash_index(h)]);
+  }
+
+  // Once chunkarr[] element is here: prefetch hasharr[] element of its chunk
+  void prefetch_stored (BigHash index)
+  {
+    Chunk value = chunkarr[hash_index(first_hash_slot(index))];
+    if (value != NOT_FOUND  &&  get_hash(value) == chunkarr_value(index,0))  prefetch(hasharr[get_chunk(value)]);
+""",
+        marker='// Once chunkarr[] element is here: prefetch hasharr[] element of its chunk',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "io.cpp"),
+        "52: a thread that writes, blocks prepared by MTPrep (1)",
+        """  static const int BUFFERS = 2;
+  unsigned k;
+""",
+        """  static const int BUFFERS = 3;    // one being read and hashed, one in the main thread, one being written
+  unsigned k;
+  unsigned buffers;             // 2 with one thread, as before, and with a dictionary: its size counts them and decides what it finds
+""",
+        marker='static const int BUFFERS = 3;    // one being read and hashed, one in the main thread, one being written',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "io.cpp"),
+        "52: a thread that writes, blocks prepared by MTPrep (2)",
+        """
+  BG_COMPRESSION_THREAD (bool _ROUND_MATCHES, bool _COMPARE_DIGESTS, unsigned _BASE_LEN, unsigned dict_min_match, bool _no_writes, hash_func_t _hash_func, void* _hash_obj, Offset _filesize, Offset inmem_dictsize, unsigned _bufsize, unsigned _header_size, HashTable& _h, DictionaryCompressor& _inmem, MMAP_FILE& _infile, FILE* _fin, FILE* _fout, FILE* _fstat, LPType LargePageMode)
+    : errcode(NO_ERRORS), k(0), ROUND_MATCHES(_ROUND_MATCHES), COMPARE_DIGESTS(_COMPARE_DIGESTS), BASE_LEN(_BASE_LEN), no_writes(_no_writes), hash_func(_hash_func), hash_obj(_hash_obj), filesize(_filesize), bufsize(_bufsize), header_size(_header_size), h (_h), inmem(_inmem), infile(_infile), fin(_fin), fout(_fout), fstat(_fstat)
+  {
+    dictsize = roundUp(inmem_dictsize,bufsize) + BUFFERS*bufsize;   // Dictionary size should be divisible by bufsize and has additional BUFFERS*bufsize space reserved for background I/O
+""",
+        """  // Writes one block while the background thread reads the next
+  struct Writer : BackgroundThread
+  {
+    BG_COMPRESSION_THREAD *bg;  int k;  bool ok, busy, stop;  Event Go, Done;
+    Writer() : ok(true), busy(false), stop(false) {}
+    void run()  {for(;;) {Go.Wait();  if (stop)  break;  ok = bg->save_data(k);  Done.Signal();}}
+    bool wait()  {if (busy)  Done.Wait();  busy = false;  return ok;}
+    void put (int _k)  {k = _k;  busy = true;  Go.Signal();}
+    void finish()  {wait();  stop = true;  Go.Signal();  BackgroundThreadPtr.Wait();  BackgroundThreadPtr.Close();}
+  } writer;
+
+  volatile bool stopping;  bool running;
+  Event StartNow;
+
+  static bool regular_file (FILE *f)
+  {
+#ifdef _WIN32
+    return GetFileType ((HANDLE)_get_osfhandle(_fileno(f))) == FILE_TYPE_DISK;
+#else
+    struct stat st;  return ::fstat (fileno(f), &st)==0  &&  S_ISREG(st.st_mode);
+#endif
+  }
+  // In the order srep needs them: it can do without the one that writes and without the pool
+  bool start_threads()
+  {
+    start();
+    running = BackgroundThreadPtr.IsCreated();
+    if (!running)  return false;
+    if (buffers>2 && regular_file(fin))  {writer.bg = this;  writer.start();}   // a pipe may stay open and silent: an error of writing must be seen before the next read
+    mt.start();
+    StartNow.Signal();
+    return true;
+  }
+  // Also when the main thread leaves at an error: nobody may go on using what it is about to free
+  void finish()
+  {
+    if (running)  {
+      stopping = true;
+      StartNow.Signal();
+      WriteReady.Signal();
+      BackgroundThreadPtr.Wait();
+      running = false;
+    }
+    if (writer.BackgroundThreadPtr.IsCreated())  writer.finish();
+  }
+  void release()
+  {
+    for (int i=BUFFERS; --i>=0; )
+    {
+      free(header[i]);  free(statbuf[i]);  free(hashtable[i]);
+      header[i] = NULL;  statbuf[i] = NULL;  hashtable[i] = NULL;
+    }
+    free(aux_statbuf);  aux_statbuf = NULL;
+    if (dict)  BigFree(dict);
+    dict = NULL;
+  }
+  ~BG_COMPRESSION_THREAD()  {finish();  release();}
+
+
+  MTPrep &mt;
+  BG_COMPRESSION_THREAD (MTPrep &_mt, bool _ROUND_MATCHES, bool _COMPARE_DIGESTS, unsigned _BASE_LEN, unsigned dict_min_match, bool _no_writes, hash_func_t _hash_func, void* _hash_obj, Offset _filesize, Offset inmem_dictsize, unsigned _bufsize, unsigned _header_size, HashTable& _h, DictionaryCompressor& _inmem, MMAP_FILE& _infile, FILE* _fin, FILE* _fout, FILE* _fstat, LPType LargePageMode)
+    : stopping(false), running(false), mt(_mt), errcode(NO_ERRORS), k(0), ROUND_MATCHES(_ROUND_MATCHES), COMPARE_DIGESTS(_COMPARE_DIGESTS), BASE_LEN(_BASE_LEN), no_writes(_no_writes), hash_func(_hash_func), hash_obj(_hash_obj), filesize(_filesize), bufsize(_bufsize), header_size(_header_size), h (_h), inmem(_inmem), infile(_infile), fin(_fin), fout(_fout), fstat(_fstat)
+  {
+    dict = NULL;  aux_statbuf = NULL;  zeroArray(header);  zeroArray(statbuf);  zeroArray(hashtable);
+    buffers = mt.active && inmem_dictsize==0? BUFFERS : 2;
+    dictsize = roundUp(inmem_dictsize,bufsize) + buffers*bufsize;   // Dictionary size should be divisible by bufsize and has additional BUFFERS*bufsize space reserved for background I/O
+""",
+        marker='// Writes one block while the background thread reads the next',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "io.cpp"),
+        "52: a thread that writes, blocks prepared by MTPrep (3)",
+        """    for (int i=0; i<BUFFERS; i++)
+""",
+        """    for (int i=0; i<int(buffers); i++)
+""",
+        marker='for (int i=0; i<int(buffers); i++)',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "io.cpp"),
+        "52: a thread that writes, blocks prepared by MTPrep (4)",
+        """    memreqs = dictsize + aux_statbuf_size + BUFFERS*(hashtable_size + statbuf_size + header_size);
+  }
+
+  Offset memreq()  {return memreqs;}
+
+  void wait()
+  {
+    BgThreadFinished.Wait();
+    for (int i=BUFFERS; --i>=0; )
+    {
+      free(header[i]);
+      free(statbuf[i]);
+      free(hashtable[i]);
+    }
+    free(aux_statbuf);
+    BigFree(dict);
+  }
+
+  int read (char **_buf, STAT **_statbuf, STAT **_header, TIndex **_hashtable)
+  {
+    ReadDone.Wait();
+    k = (k+1)%BUFFERS;
+""",
+        """    memreqs = dictsize + aux_statbuf_size + buffers*(hashtable_size + statbuf_size + header_size);
+  }
+
+  Offset memreq()  {return memreqs;}
+
+  void wait()
+  {
+    BgThreadFinished.Wait();
+    finish();                                       // it used this object until its very end
+    release();
+  }
+
+  int read (char **_buf, STAT **_statbuf, STAT **_header, TIndex **_hashtable)
+  {
+    ReadDone.Wait();
+    k = (k+1)%buffers;
+""",
+        marker='memreqs = dictsize + aux_statbuf_size + buffers*(hashtable_size + statbuf_size + header_size);',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "io.cpp"),
+        "52: a thread that writes, blocks prepared by MTPrep (5)",
+        """    for(int i=1, first_block=1;  ;  buf_offset=(buf_offset+bufsize)%dictsize, i=(i+1)%BUFFERS, first_block=0)    // i = 1 0 1 0 1...  first_block = 1 0 0 0...
+    {
+""",
+        """    StartNow.Wait();
+    bool writes = writer.BackgroundThreadPtr.IsCreated();
+    for(int i=1, first_block=1;  ;  buf_offset=(buf_offset+bufsize)%dictsize, i=(i+1)%buffers, first_block=0)    // i = 1 0 1 0 1...  first_block = 1 0 0 0...
+    {
+      if (stopping)  goto cleanup;
+""",
+        marker='StartNow.Wait();',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "io.cpp"),
+        "52: a thread that writes, blocks prepared by MTPrep (6)",
+        """      if (hash_func)                                                      // Save checksum of every input block for error-checking during decompression
+        hash_func (hash_obj, bufptr[i],len[i], header[i]+3);
+      h.prepare_buffer (pos, bufptr[i], len[i]);
+      inmem.prepare_buffer (hashtable[i], bufptr[i], len[i]);
+
+      // 3. Wait for output data from prev. block and write them
+      if (!first_block)
+        WriteReady.Wait();                          // Wait for output data from prev. block
+      ReadDone.Signal();                            // Allow to use input data
+      if (!first_block && !no_writes)
+        {if (!save_data((i-1+BUFFERS)%BUFFERS))  goto cleanup;}
+
+      // 4. Stop thread on EOF
+      if (len[i]==0) break;
+      pos += len[i];
+    }
+cleanup:
+""",
+        """      if (mt.active && len[i])
+        mt.prepare (i, pos, bufptr[i], len[i], hash_func, hash_obj, header[i]+3);
+      else {
+      if (hash_func)                                                      // Save checksum of every input block for error-checking during decompression
+        hash_func (hash_obj, bufptr[i],len[i], header[i]+3);
+      h.prepare_buffer (pos, bufptr[i], len[i]);
+      }
+      inmem.prepare_buffer (hashtable[i], bufptr[i], len[i]);
+
+      // 3. Wait for output data from prev. block and write them
+      if (!first_block)
+        WriteReady.Wait();                          // Wait for output data from prev. block
+      if (stopping)  goto cleanup;
+      ReadDone.Signal();                            // Allow to use input data
+      if (!first_block && !no_writes)
+      {
+        if (!writes)  {if (!save_data((i-1+buffers)%buffers))  goto failed;}
+        else          {if (!writer.wait())  goto failed;  writer.put ((i-1+buffers)%buffers);}
+      }
+
+      // 4. Stop thread on EOF
+      if (len[i]==0) break;
+      pos += len[i];
+    }
+    if (writes && !writer.wait())  goto failed;
+    goto cleanup;
+failed:
+    if (!errcode)  errcode = ERROR_IO;
+cleanup:
+    if (errcode)  ReadDone.Signal();                // the main thread may be waiting for a block that won't come
+""",
+        marker='if (mt.active && len[i])',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "53: compress_mt (1)",
+        """#include "compress.cpp"
+""",
+        """#include "compress.cpp"
+#include "compress_mt.cpp"
+""",
+        marker='#include "compress_mt.cpp"',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "53: compress_mt (2)",
+        """    ftemp  =  (tempfile && *tempfile)? fopen (tempfile, "w+b") : (strequ (finame, "-")? fin : fopen (finame, "rb"));
+    if (ftemp == NULL)  error (ERROR_IO, "Can't open tempfile %s for write", tempfile);
+""",
+        """    ftemp  =  (tempfile && *tempfile)? fopen (tempfile, "w+b") : (strequ (finame, "-")? fin : fopen (finame, "rb"));
+    if (ftemp == NULL)  error (ERROR_IO, "Can't open tempfile %s for write", tempfile);
+    if (ftemp != fin)  partial_ftemp = ftemp;   // ytool patch: error() closes it
+""",
+        marker='if (ftemp != fin)  partial_ftemp = ftemp;   // ytool patch: error() closes it',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "53: compress_mt (3)",
+        """      BG_COMPRESSION_THREAD bg_thread(ROUND_MATCHES, COMPARE_DIGESTS, BASE_LEN, dict_min_match, FUTURE_LZ, selected_hash->hash_func, hash_obj, filesize, dictsize, bufsize, header_size, h, inmem, mmap_infile, fin, fout, fstat, LargePageMode);
+      double memreq = double(h.memreq()+inmem.memreq()+bg_thread.memreq()) / mb;
+      if (g.errcode || h.errcode() || inmem.errcode || bg_thread.errcode)   error (ERROR_MEMORY, "Can't allocate memory: %.0lf mb required (-l64k -a- -ia- options may help)", memreq);
+      bg_thread.start();
+""",
+        """      MTPrep mt(h, !INMEM_COMPRESSION && !CONTENT_DEFINED_CHUNKING, L, ACCELERATOR, bufsize, NumThreads);
+      BG_COMPRESSION_THREAD bg_thread(mt, ROUND_MATCHES, COMPARE_DIGESTS, BASE_LEN, dict_min_match, FUTURE_LZ, selected_hash->hash_func, hash_obj, filesize, dictsize, bufsize, header_size, h, inmem, mmap_infile, fin, fout, fstat, LargePageMode);
+      double memreq = double(h.memreq()+inmem.memreq()+bg_thread.memreq()+mt.memreq()) / mb;
+      if (g.errcode || h.errcode() || inmem.errcode || mt.errcode || bg_thread.errcode)   error (ERROR_MEMORY, "Can't allocate memory: %.0lf mb required (-l64k -a- -ia- options may help)", memreq);
+      if (!bg_thread.start_threads())   error (ERROR_MEMORY, "Can't create a thread");
+""",
+        marker='MTPrep mt(h, !INMEM_COMPRESSION && !CONTENT_DEFINED_CHUNKING, L, ACCELERATOR, bufsize, NumThreads);',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "53: compress_mt (4)",
+        """          checked_file_write (ftemp, buf, len);
+""",
+        """          checked_file_write (ftemp, buf, len);
+          fflush (ftemp);   // MMAP_FILE::read may go round the buffer of ftemp
+""",
+        marker='fflush (ftemp);   // MMAP_FILE::read may go round the buffer of ftemp',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "53: compress_mt (5)",
+        """          compress_CDC (ZPAQ_CDC,L,min_match,origsize,h,g, buf,len,literal_bytes,statbuf,stat);
+""",
+        """          compress_CDC (ZPAQ_CDC,L,min_match,origsize,h,g, buf,len,literal_bytes,statbuf,stat);
+        else if (mt.active)
+          switch (ACCELERATOR)
+          {
+#define MT_CASE(A)  case A: compress_mt<A>(mt,bg_thread.k,ROUND_MATCHES,L,min_match,BASE_LEN,origsize,h, buf,len, literal_bytes,aux_statbuf,statbuf,stat); break;
+            MT_CASE(1) MT_CASE(2) MT_CASE(4) MT_CASE(8) MT_CASE(16) MT_CASE(32) MT_CASE(64)
+          }
+""",
+        marker='else if (mt.active)',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "57: more matches from one block than its buffer took (6)",
+        """      STAT *statbuf = srep_own_array (new STAT[FUTURELZ_MAX_STATS_PER_BLOCK(bufsize)]), *stat;
+""",
+        """      size_t statcap = FUTURELZ_MAX_STATS_PER_BLOCK(bufsize);           // ytool patch: grows. Any number of matches may have their source in one block
+      STAT *statbuf = srep_own_array (new STAT[statcap]), *stat;
+""",
+        marker='size_t statcap = FUTURELZ_MAX_STATS_PER_BLOCK(bufsize);           // ytool patch: grows. Any number of matches may have their source in one block',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "57: more matches from one block than its buffer took (7)",
+        """                 len = mymin (len, block->end - src);                   // ... or ends after block->end
+""",
+        """                 len = mymin (len, block->end - src);                   // ... or ends after block->end
+          if (size_t(stat-statbuf)+4 > 1*gb/sizeof(STAT))   error (ERROR_COMPRESSION, "Too many matches from one block: use a larger -l or a smaller -b");   // what the decoder takes
+          if (size_t(stat-statbuf)+4 > statcap)                         // ytool patch: it wrote past the end
+          {
+            STAT *larger = srep_own_array (new STAT[statcap*2]);
+            memcpy (larger, statbuf, (char*)stat-(char*)statbuf);
+            stat = larger+(stat-statbuf);  statbuf = larger;  statcap *= 2;
+          }
+""",
+        marker='if (size_t(stat-statbuf)+4 > statcap)                         // ytool patch: it wrote past the end',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "53: compress_mt (8)",
+        """      if (compsize > filesize)                     error (ERROR_COMPRESSION, "Broken SREP compressed file footer: %0.lf bytes footer + %0.lf bytes index in file %s", double(footer_size), double(stat_size), finame);
+
+""",
+        """      if (compsize > filesize)                     error (ERROR_COMPRESSION, "Broken SREP compressed file footer: %0.lf bytes footer + %0.lf bytes index in file %s", double(footer_size), double(stat_size), finame);
+
+      if (stat_size % sizeof(STAT))                error (ERROR_COMPRESSION, "Broken SREP compressed file footer in file %s", finame);   // ytool patch
+
+""",
+        marker='if (stat_size % sizeof(STAT))                error (ERROR_COMPRESSION, "Broken SREP compressed file footer in file %s", finame);   // ytool patch',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "53: compress_mt (9)",
+        """      checked_file_read (fin, statsize_buf, total_blocks*sizeof(STAT));
+""",
+        """      checked_file_read (fin, statsize_buf, total_blocks*sizeof(STAT));
+      Offset listed = 0;   // ytool patch: a damaged list sent the decoder past the end of the matches
+      for (unsigned i=0; i<total_blocks; i++)  listed += statsize_buf[i];
+      if (listed != stat_size)   error (ERROR_COMPRESSION, "Broken SREP compressed file footer in file %s", finame);
+""",
+        marker='Offset listed = 0;   // ytool patch: a damaged list sent the decoder past the end of the matches',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "57: more matches from one block than its buffer took (10)",
+        """        if (!INDEX_LZ)  statbuf = statptr = (STAT*)buf;
+      }
+""",
+        """        if (!INDEX_LZ)  statbuf = statptr = (STAT*)buf;
+      }
+      if (FUTURE_LZ  &&  compsize1 > compbufsize  &&  origsize1 <= bufsize  &&  datasize1 <= origsize1  &&  statsize1 <= 1*gb)   // ytool patch: a block that is the source of very many matches
+      {
+        compbufsize = compsize1;
+        buf = (char*) srep_own_malloc (malloc (compbufsize));
+        if (!buf)   error (ERROR_MEMORY, "Can't allocate memory: %u mb required", compbufsize/unsigned(mb)+1);
+        statbuf = statptr = (STAT*)buf;
+      }
+""",
+        marker='if (FUTURE_LZ  &&  compsize1 > compbufsize  &&  origsize1 <= bufsize  &&  datasize1 <= origsize1  &&  statsize1 <= 1*gb)   // ytool patch: a block that is the source of very many matches',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "SREP", "srep.cpp"),
+        "53: compress_mt (11)",
+        """        for (STAT *stat = statptr;  stat<statendptr;  )
+""",
+        """        for (STAT *stat = statptr;  statendptr-stat >= 4;  )
+""",
+        marker='for (STAT *stat = statptr;  statendptr-stat >= 4;  )',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "Common.h"),
+        "54: pread for old data (1)",
+        """#define FREEARC_COMMON_H
+
+""",
+        """#define FREEARC_COMMON_H
+
+#include <errno.h>
+""",
+        marker='#include <errno.h>',
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "Common.h"),
+        "54: pread for old data (2)",
+        """  {
+    *ptr = (char*) buf;
+""",
+        """  {
+    *ptr = (char*) buf;
+#ifdef FREEARC_UNIX
+    // one system call instead of two, and the position of the file stays. A pipe can't do it (ESPIPE): file_read below
+    int fd = fileno(f?f:file), done = 0;  ssize_t n = 0;
+    while (done < len)
+    {
+      n = pread (fd, (char*)buf+done, len-done, pos+done);
+      if (n < 0  &&  errno==EINTR)  continue;
+      if (n <= 0)  break;
+      done += n;
+    }
+    if (n >= 0)  {if (done < len)  lseek (fd, pos+done, SEEK_SET);  return done;}   // at the end leave the file as read, for who shares it
+#endif
+""",
+        marker="// one system call instead of two, and the position of the file stays. A pipe can't do it (ESPIPE): file_read below",
+    )
+    ok &= apply(
+        os.path.join(root, "Makefile"),
+        "55: compress_mt.cpp is a dependency (1)",
+        """CXXDEPS= Compression/SREP/compress.cpp Compression/SREP/compress_inmem.cpp Compression/SREP/hash_table.cpp Compression/SREP/decompress.cpp Compression/SREP/compress_cdc.cpp Compression/SREP/io.cpp Compression/SREP/hashes.cpp Compression/MultiThreading.cpp $(CXXSOURCES) 
+""",
+        """CXXDEPS= Compression/SREP/compress_mt.cpp Compression/SREP/compress.cpp Compression/SREP/compress_inmem.cpp Compression/SREP/hash_table.cpp Compression/SREP/decompress.cpp Compression/SREP/compress_cdc.cpp Compression/SREP/io.cpp Compression/SREP/hashes.cpp Compression/MultiThreading.cpp $(CXXSOURCES) 
+""",
+        marker='CXXDEPS= Compression/SREP/compress_mt.cpp Compression/SREP/compress.cpp Compression/SREP/compress_inmem.cpp Compression/SREP/hash_table.cpp Compression/SREP/decompress.cpp Compression/SREP/compress_cdc.cpp Compression/SREP/io.cpp Compression/SREP/hashes.cpp Compression/MultiThreading.cpp $(CXXSOURCES)',
+    )
+
     # --- 14. Version ------------------------------------------------------------
     ok &= apply(
         srep,
-        "version: SREP 4.02",
+        "version: SREP 4.03",
         'char *program_version     = "SREP 3.93a beta", *program_date = "October 11, 2014";',
-        'char *program_version     = "SREP 4.02 (3.93a + ytool fixes)", *program_date = "December 10, 2026";',
-        marker="SREP 4.02",
+        'char *program_version     = "SREP 4.03 (3.93a + ytool fixes)", *program_date = "December 24, 2026";',
+        marker="SREP 4.03",
     )
 
     return 0 if ok else 1

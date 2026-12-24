@@ -40,6 +40,7 @@ rc=0
 # fresh patched copy of the source tree in $1
 prepare() {
   rm -rf "$1" && mkdir -p "$1" && cp -a "$ROOT/Makefile" "$ROOT/Compression" "$1/" || return 1
+  cp "$ROOT/build/compress_mt.cpp" "$1/Compression/SREP/" || return 1   # patches 51-57
   python3 "$ROOT/build/patch_srep.py" "$1" >/dev/null || {
     echo "   (patches did not apply)"; return 1; }
 }

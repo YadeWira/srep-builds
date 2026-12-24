@@ -76,8 +76,8 @@ extern "C" SREP_API int srep_run (int argc, char **argv, intptr_t in_handle,
     setbuf (srep_lib_err, NULL);
     try                           {rc = srep_cli_main (argc, argv);}
     catch (srep_lib_exit &e)      {rc = e.code;}
-    catch (std::bad_alloc &)      {fprintf (srep_lib_err, "\n  ERROR! Not enough memory\n");  rc = ERROR_MEMORY;}
-    catch (...)                   {fprintf (srep_lib_err, "\n  ERROR! Internal error\n");  rc = ERROR_MEMORY;}
+    catch (std::bad_alloc &)      {fprintf (srep_lib_err, "\n  ERROR! Not enough memory\n");  remove_partial_files();  rc = ERROR_MEMORY;}
+    catch (...)                   {fprintf (srep_lib_err, "\n  ERROR! Internal error\n");  remove_partial_files();  rc = ERROR_MEMORY;}
   }
   if (srep_lib_out && fflush (srep_lib_out) != 0 && rc == NO_ERRORS)  rc = ERROR_IO;
   if (srep_lib_in)   fclose (srep_lib_in);
