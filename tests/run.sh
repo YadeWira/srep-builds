@@ -207,7 +207,7 @@ $S64 -m3f -hash= "$W/one.bin" "$W/h.s" >/dev/null 2>&1 && bad "-hash= (empty) ac
 # wrong meaning. -s1.5 is still an interval.
 $S64 -m3f -s1e6 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && bad "-s1e6 accepted as an interval" || ok
 $S64 -m3f -s1.5 "$W/random1m.bin" "$W/s.s" >/dev/null 2>&1 && ok || bad "-s1.5 (interval) rejected"
-banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 4.03"* ]] && ok || bad "version string"
+banner="$($S64 --version 2>&1)"; [[ "$banner" == "SREP 4.04"* ]] && ok || bad "version string"
 
 echo "== 4.00: -m6..-m9, -hash= names, two dashes, -s1.5gb (patches 45-48)"
 for m in -m6 -m9 -m7f -m8o -mxz; do
@@ -296,6 +296,79 @@ open(sys.argv[1], 'wb').write(o)
 PY
 for o in "-m4 -l16 -b64kb" "-m4f -l16 -b64kb" "-m5f -l16 -b64kb -t1" "-m3f -l16 -b64kb"; do rt "$S64" "$S64" "$o" many.bin; [ -n "$S32" ] && rt "$S32" "$S32" "$o" many.bin; done
 $S64 -m4f -l16 -b64kb "$W/many.bin" "$W/a.s" >/dev/null 2>&1; $S64 -d - - < "$W/a.s" 2>/dev/null | cmp -s "$W/many.bin" - && ok || bad "many matches: does not decode through a pipe"
+
+echo "== 4.04: a read error is not the end of the input (patch 58)"
+# a folder opens like a file and every read of it fails, on Linux and macOS
+for o in "-m0" "-m3f" "-m5" "-m3o -t1"; do
+  $S64 $o -temp="$W/re.tmp" - "$W/re.s" < "$W" >/dev/null 2>"$W/re.err"; r=$?
+  [ $r = 3 ] && [ ! -e "$W/re.s" ] && [ ! -e "$W/re.tmp" ] && grep -q "Can't read" "$W/re.err" && ok || bad "$o, input that cannot be read: exit $r"
+done
+$S64 -d - "$W/re.out" < "$W" >/dev/null 2>&1; r=$?; [ $r = 3 ] && [ ! -e "$W/re.out" ] && ok || bad "-d, input that cannot be read: exit $r"
+if command -v strace >/dev/null && strace -o /dev/null -e trace=read -e inject=read:error=EIO:when=9999 true 2>/dev/null; then
+  $S64 -m3f -b1mb "$W/dups12m.bin" "$W/re.s" >/dev/null 2>&1
+  for o in -m0 -m1f -m3f -m5f -m5; do   # from the 5th read on
+    strace -f -o /dev/null -P "$W/dups12m.bin" -e trace=read,pread64 -e inject=read,pread64:error=EIO:when=5+ \
+      $S64 $o -b1mb "$W/dups12m.bin" "$W/re2.s" >/dev/null 2>&1; r=$?
+    [ $r = 3 ] && [ ! -e "$W/re2.s" ] && ok || bad "$o, a disk that fails half way: exit $r"
+  done
+  strace -f -o /dev/null -P "$W/re.s" -e trace=read -e inject=read:error=EIO:when=5+ $S64 -d "$W/re.s" "$W/re.out" >/dev/null 2>&1; r=$?
+  [ $r = 3 ] && [ ! -e "$W/re.out" ] && ok || bad "-d, a disk that fails half way: exit $r"
+fi
+
+if [ -w /dev/full ]; then
+  echo "== 4.04: a full disk at the last write of -index= (patch 59)"
+  for m in -m3 -m4o -m5; do ln -sfn /dev/full "$W/ixfull"; cp "$W/dups12m.bin" "$W/ixd.bin"   # with matches: an empty index writes nothing
+    $S64 $m -delete -index="$W/ixfull" "$W/ixd.bin" "$W/ixf.s" >/dev/null 2>&1; r=$?
+    [ $r = 3 ] && [ -e "$W/ixd.bin" ] && [ ! -e "$W/ixf.s" ] && ok || bad "$m -index= on a full disk: exit $r"; done
+fi
+
+echo "== 4.04: signals (patch 60)"
+$S64 -m3f "$W/big96.bin" "$W/sg.s" >/dev/null 2>&1; n=0
+for i in $(seq 24); do   # two at once: the second must not stop the first from cleaning up
+  case $((i % 4)) in 0) a="-d $W/sg.s";; 1) a="-m3f -b64kb $W/big96.bin";; 2) a="-m5 -b64kb $W/big96.bin";; 3) a="-m1f $W/big96.bin";; esac
+  $S64 $a "$W/sg.out" >/dev/null 2>&1 & sp=$!
+  for k in $(seq 200); do [ -e "$W/sg.out" ] && break; sleep 0.01; done
+  sleep 0.0$((i % 7 + 1)); kill -INT $sp 2>/dev/null; kill -TERM $sp 2>/dev/null; wait $sp 2>/dev/null; r=$?
+  { [ $r = 3 ] && [ ! -e "$W/sg.out" ]; } || { [ $r = 0 ] && [ -s "$W/sg.out" ]; } || { n=$((n+1)); echo "   $a: exit $r, output $(ls "$W/sg.out" 2>/dev/null)"; }; rm -f "$W/sg.out"
+done
+[ $n = 0 ] && ok || bad "signals: $n of 24"
+
+if [ "$(uname -s)" = Linux ]; then
+  echo "== 4.04: not enough memory is exit 5 (patch 61)"
+  for v in 8000 16000 24000 32000 48000; do for a in "-d $W/sg.s" "-m1f $W/big96.bin"; do
+    ( ulimit -v $v; exec $S64 $a "$W/om.out" ) >/dev/null 2>&1; r=$?
+    case $r in 0|5|12[67]|139) ;; *) bad "$a with $v KB: exit $r"; continue ;; esac
+    [ $r = 5 ] && [ -e "$W/om.out" ] && bad "$a with $v KB: output left" || ok; rm -f "$W/om.out"; done; done
+fi
+python3 - "$W/ix.s" "$W/ix_odd.s" <<'PY'
+import sys, struct   # a block list whose sizes are not whole matches (patch 62)
+b = bytearray(open(sys.argv[1], 'rb').read()); n = struct.unpack('<I', b[-16:-12])[0] // 4 - 6
+assert n > 1
+i = len(b) - 24 - 4 * n; x, y = struct.unpack('<2I', b[i:i + 8]); b[i:i + 8] = struct.pack('<2I', x + 4, y - 4)
+open(sys.argv[2], 'wb').write(b)
+PY
+for c in -i -d; do o=; [ $c = -d ] && o="$W/io.out"; $S64 $c "$W/ix_odd.s" $o >/dev/null 2>&1; r=$?; case $r in 0|4) [ $c$r = -d0 ] && bad "-d, odd block list: exit 0" || ok ;; *) bad "$c, odd block list: exit $r" ;; esac; done
+
+$S64 -i "$W/ix_odd.s" 2>&1 | grep -qE 'memory is [0-9]{1,3} mb' && ok || bad "-i, odd block list: read past the match list"
+
+echo "== 4.04: -delete, -temp= and devices (patches 63-66)"
+$S64 -m5 -b1000001b "$W/dups12m.bin" "$W/dl.s" >/dev/null 2>&1
+$S64 -i -delete "$W/dl.s" >/dev/null 2>&1; r=$?; [ $r = 0 ] && [ -e "$W/dl.s" ] && ok || bad "-i -delete: exit $r, or the archive is gone"
+[ -e "$W/dl.s" ] || $S64 -m5 -b1000001b "$W/dups12m.bin" "$W/dl.s" >/dev/null 2>&1
+$S64 --verify -delete "$W/dl.s" >/dev/null 2>&1; r=$?; [ $r = 0 ] && [ -e "$W/dl.s" ] && ok || bad "--verify -delete: exit $r, or the archive is gone"
+echo mine > "$W/dl.tmp"
+$S64 -i -temp="$W/dl.tmp" "$W/ix.s" >/dev/null 2>&1; r=$?; [ $r = 0 ] && [ "$(cat "$W/dl.tmp")" = mine ] && ok || bad "-i -temp=: exit $r"
+$S64 -d -temp="$W/dl.tmp" - "$W/dl.out" < "$W/ix.s" >/dev/null 2>&1; r=$?
+[ $r != 0 ] && [ $r -lt 6 ] && [ "$(cat "$W/dl.tmp")" = mine ] && [ ! -e "$W/dl.out" ] && ok || bad "-d -temp= of an index-LZ archive from stdin: exit $r"
+rm -f "$W/dl.fifo"; mkfifo "$W/dl.fifo"; ( cat "$W/dl.fifo" >/dev/null & ); $S64 -m0 - "$W/dl.fifo" < "$W" >/dev/null 2>&1; r=$?
+[ $r = 3 ] && [ -p "$W/dl.fifo" ] && ok || bad "an output that is not a regular file was removed: exit $r"
+if command -v strace >/dev/null && strace -o /dev/null -e trace=read -e inject=read:error=EIO:when=9999 true 2>/dev/null; then
+  $S64 -m5 -b1000001b "$W/dups12m.bin" "$W/dl.s" >/dev/null 2>&1; n=0
+  for k in 2 4 6 8; do strace -f -o /dev/null -P "$W/dl.out" -e trace=write -e inject=write:error=ENOSPC:when=$k $S64 -d "$W/dl.s" "$W/dl.out" >/dev/null 2>&1; r=$?
+    [ $r = 3 ] || { [ $r = 0 ] && cmp -s "$W/dl.out" "$W/dups12m.bin"; } || n=$((n+1)); rm -f "$W/dl.out"; done
+  [ $n = 0 ] && ok || bad "-d, one write that fails: $n of 4 end well with a damaged output"
+  strace -f -o /dev/null -P "$W/dl.s" -e trace=read -e inject=read:error=EIO:when=1 $S64 -d "$W/dl.s" "$W/dl.out" >/dev/null 2>&1 && cmp -s "$W/dl.out" "$W/dups12m.bin" && ok || bad "-d, a first read that fails once"
+fi
 
 echo "== command line (patch 18)"
 $S64 --help 2>&1 | grep -q "Exit codes" && ok || bad "--help"

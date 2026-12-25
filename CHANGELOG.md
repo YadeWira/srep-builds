@@ -1,5 +1,30 @@
 # Changelog
 
+## 4.04 — 2026-12-25
+
+Same archive format, and the same bytes as 4.03. Errors only:
+
+- **A read error is not the end of the input.** When the disk or the network failed half way
+  through the input, srep took it for the end: it wrote a good archive of the first part and
+  ended with exit 0. With `-delete` it then removed the input. This is as old as SREP itself,
+  in every method, from a file or from stdin. It is exit 3 now, with no archive left behind.
+  Decompression noticed
+  already (exit 4); it now says that the file cannot be read (exit 3).
+- **`-index=` on a disk that fills up at the last write** is exit 3. It was exit 0, and
+  `-delete` removed the input.
+- **Ctrl-C** no longer closes files that other threads are using, which crashed now and then,
+  and a second Ctrl-C or SIGTERM no longer leaves the output half written.
+- **Not enough memory** in the program is exit 5 without leftovers, not a crash that left the
+  output ("terminate called after throwing std::bad_alloc").
+- A full disk under `-vmfile=` or `-temp=` says so, instead of failing later on a checksum.
+- **`-delete` with `-i` or `--verify`** no longer removes the archive: they write no output.
+- **A write that fails once while unpacking** (blocks whose size is not a multiple of 4096) was
+  exit 0 with a damaged output, and `-delete` removed the archive. It is exit 3.
+- `-i -temp=` on an index-LZ archive crashed after printing its information; so did decoding one
+  from stdin, instead of saying that it needs a file.
+- After an error srep removes only regular files: run by root, it could remove `/dev/null`.
+- `-i` and `-d` no longer read past the match list of some damaged index-LZ archives.
+
 ## 4.03 — 2026-12-24
 
 Same archive format, and the same bytes as 4.02 with any number of threads.

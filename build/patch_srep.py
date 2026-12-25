@@ -741,7 +741,7 @@ static void remove_partial_files (void)
         """    if (!vmfile)   vmfile = fopen(vmfile_name, "w+b");""",
         """    if (!vmfile)  {vmfile = fopen(vmfile_name, "w+b");  partial_vm = vmfile_name;   // ytool patch: removed on error
                    if (!vmfile)  error (ERROR_IO, "Can't open %s for write", vmfile_name);}""",
-        marker="partial_vm = vmfile_name;",
+        marker="partial_vm = vmfile_name",
     )
     ok &= apply(
         srep,
@@ -2259,7 +2259,7 @@ cleanup:
         """          checked_file_write (ftemp, buf, len);
           fflush (ftemp);   // MMAP_FILE::read may go round the buffer of ftemp
 """,
-        marker='fflush (ftemp);   // MMAP_FILE::read may go round the buffer of ftemp',
+        marker='// MMAP_FILE::read may go round the buffer of ftemp',
     )
     ok &= apply(
         os.path.join(root, "Compression", "SREP", "srep.cpp"),
@@ -2399,13 +2399,419 @@ cleanup:
         marker='CXXDEPS= Compression/SREP/compress_mt.cpp Compression/SREP/compress.cpp Compression/SREP/compress_inmem.cpp Compression/SREP/hash_table.cpp Compression/SREP/decompress.cpp Compression/SREP/compress_cdc.cpp Compression/SREP/io.cpp Compression/SREP/hashes.cpp Compression/MultiThreading.cpp $(CXXSOURCES)',
     )
 
+    # --- 4.04: a read error is not the end of the input --------------------------
+    # Patches 58-62. fread gives a short count for both, and only ferror tells them
+    # apart: srep wrote a good archive of the first part of the input, exit 0, and
+    # -delete then removed the input.
+    srepdir = os.path.join(root, "Compression", "SREP")
+    iocpp = os.path.join(srepdir, "io.cpp")
+    deco = os.path.join(srepdir, "decompress.cpp")
+    ok &= apply(
+        iocpp, "58: a read error is not the end of the input (1)",
+        """      if (filesize-pos < len[i])  {fprintf""",
+        """      if (len[i] < bufsize  &&  ferror(fin))  {fprintf (stderr, "\\n  ERROR! Can't read from input file"); errcode=ERROR_IO; ReadDone.Signal(); break;}   // ytool patch: it was taken for the end of the input
+      if (filesize-pos < len[i])  {fprintf""",
+        marker="it was taken for the end of the input",
+    )
+    ok &= apply(
+        srep, "58: a read error is not the end of the input (2)",
+        """      if (bg_thread.errcode)  {errcode = bg_thread.errcode; goto cleanup;}
+    }
+
+
+""",
+        """      if (bg_thread.errcode)  {errcode = bg_thread.errcode; goto cleanup;}
+      if (ferror(ftemp))  {fprintf (stderr, "\\n  ERROR! Can't read old data back"); errcode = ERROR_IO; goto cleanup;}   // ytool patch: -m4/-m5 compare with it
+    }
+
+
+""",
+        marker="-m4/-m5 compare with it",
+    )
+    ok &= apply(
+        srep, "58: a read error is not the end of the input (3)",
+        """          fflush (ftemp);   // MMAP_FILE""",
+        """          if (fflush (ftemp) != 0)  {fprintf (stderr, "\\n  ERROR! Can't write to the temporary file (disk full?)"); errcode = ERROR_IO; goto cleanup;}   // MMAP_FILE""",
+        marker="Can't write to the temporary file (disk full?)",
+    )
+    ok &= apply(
+        iocpp, "58: a read error is not the end of the input (4)",
+        """#define checked_file_read(f, buf, size) """,
+        """// ytool patch: a read that failed, told from a file that ends too early
+static void check_read (FILE *f, const char *name)
+{
+  if (ferror(f))   error (ERROR_IO, "Can't read from %s", name);
+}
+
+#define checked_file_read(f, buf, size) """,
+        marker="static void check_read",
+    )
+    for n, (old, f, name) in enumerate([
+        ("""    if (len != sizeof(STAT)*ARCHIVE_HEADER_SIZE
+""", "fin", "finame"),
+        ("""    if (len!=hash_seed_size)   error""", "fin", "finame"),
+        ("""      // If there is no more data or EOF header (two zero 32-bit words) detected
+""", "fin", "finame"),
+        ("""      if (len!=statsize1)   error""", "fstat", "*index_file? index_file : finame"),
+        ("""      if (len!=datasize1)   error""", "fin", "finame"),
+    ]):
+        indent = old[:len(old) - len(old.lstrip())]
+        call = f"{indent}check_read ({f}, {name});   // ytool patch: 58.{n}\n"
+        ok &= apply(srep, f"58: a read error is not the end of the input ({n + 5})", old, call + old,
+                    marker=f"ytool patch: 58.{n}")
+    ok &= apply(
+        deco, "58: a read error is not the end of the input (10)",
+        """      file_read(fout, out, bytes);
+""",
+        """      if (file_read(fout, out, bytes) != bytes)   error (ERROR_IO, "Can't read the output back");   // ytool patch
+""",
+        marker="if (file_read(fout, out, bytes) != bytes)",
+    )
+    ok &= apply(
+        deco, "58: a read error is not the end of the input (11)",
+        """        file_read(fout, out, lz_match->len);   PLUS_READ();""",
+        """        if (file_read(fout, out, lz_match->len) != lz_match->len)   error (ERROR_IO, "Can't read the output back");   // ytool patch
+        PLUS_READ();""",
+        marker="if (file_read(fout, out, lz_match->len)",
+    )
+    ok &= apply(
+        deco, "58: -vmfile= on a full disk (12)",
+        """    file_write(vmfile, vmbuf,VMBLOCK_SIZE);
+""",
+        """    if (file_write(vmfile, vmbuf,VMBLOCK_SIZE) != VMBLOCK_SIZE  ||  fflush(vmfile) != 0)   error (ERROR_IO, "Can't write to %s (disk full?)", vmfile_name);   // ytool patch
+""",
+        marker="if (file_write(vmfile, vmbuf,VMBLOCK_SIZE)",
+    )
+    ok &= apply(
+        deco, "58: -vmfile= (13)",
+        """    file_read (vmfile, vmbuf,VMBLOCK_SIZE);
+""",
+        """    if (file_read (vmfile, vmbuf,VMBLOCK_SIZE) != VMBLOCK_SIZE)   error (ERROR_IO, "Can't read from %s", vmfile_name);   // ytool patch
+""",
+        marker="if (file_read (vmfile, vmbuf,VMBLOCK_SIZE)",
+    )
+    ok &= apply(
+        deco, "58: new[] with delete (14)",
+        """{delete vmbuf;  if(vmfile)""",
+        """{delete[] vmbuf;  if(vmfile)""",
+        marker="{delete[] vmbuf;",
+    )
+
+    ok &= apply(
+        srep, "59: a full disk at the last write of -index=",
+        """  if (fstat!=fin && fstat!=fout)
+    fclose(fstat);
+""",
+        """  if (fstat!=fin && fstat!=fout)
+    if (fclose(fstat) != 0  &&  !errcode  &&  cmdmode==COMPRESSION)   // ytool patch: it was exit 0
+      {fprintf (stderr, "\\n  ERROR! Can't write to the index file (disk full?)\\n");  errcode = ERROR_IO;}
+""",
+        marker="if (fclose(fstat) != 0",
+    )
+
+    # --- 60: Ctrl-C. The handler closed files that other threads were using (a
+    # crash now and then), and a second signal ended the program before the first
+    # had removed the output. ----------------------------------------------------
+    ok &= apply(
+        srep, "60: Ctrl-C (1)",
+        """static void remove_partial_files (void)
+{""",
+        """// ytool patch: -index=/dev/full or an output /dev/null, run by root: never remove a device
+static void remove_output (const char *name)
+{
+#ifndef _WIN32
+  struct stat st;  if (stat (name, &st) == 0  &&  !S_ISREG (st.st_mode))  return;
+#endif
+  remove (name);
+}
+
+// ytool patch: how the program ends when it can't go through main's cleanup:
+// a signal, or an exception nobody catches. Other threads go on meanwhile, so
+// nothing of theirs is freed and no FILE is touched.
+#ifndef SREP_LIB
+static volatile int srep_ending = 0;   // who sets it removes the files, or has decided to keep them
+static bool claim_ending (void)  {return __sync_lock_test_and_set (&srep_ending, 1) == 0;}
+#ifdef _WIN32
+static HANDLE break_handles[4];  static volatile int break_count = 0;
+static void break_file (FILE *f)  {if (f && break_count < 4)  break_handles[break_count] = (HANDLE)_get_osfhandle(_fileno(f)), break_count++;}
+static void remove_now (void)
+{
+  for (int i = 0;  i < break_count;  i++)  CloseHandle (break_handles[i]);   // Windows cannot remove an open file
+  const char *names[] = {partial_temp, partial_index, partial_out, partial_vm};
+  for (int i = 0;  i < 4;  i++)
+    for (int n = 0;  names[i] && remove (names[i]) != 0 && errno == EACCES && n < 50;  n++)  Sleep (20);   // a write may still be on its way
+}
+static void wait_for_the_end (void)  {for(;;)  Sleep (1000);}
+#else
+static void break_file (FILE*)  {}
+static void remove_now (void)
+{
+  if (partial_temp)   remove_output (partial_temp);
+  if (partial_index)  remove_output (partial_index);
+  if (partial_out)    remove_output (partial_out);
+  if (partial_vm)     remove_output (partial_vm);
+}
+static void wait_for_the_end (void)  {for(;;)  pause();}
+#endif
+#include <exception>
+#include <new>
+static void srep_terminate (void)
+{
+  const char *what = "Internal error";
+  if (std::current_exception())
+    try {throw;}  catch (std::bad_alloc&) {what = "Not enough memory";}  catch (...) {}
+  fprintf (stderr, "\\n  ERROR! %s\\n", what);
+  if (claim_ending())  remove_now();
+  _exit (ERROR_MEMORY);
+}
+#else
+static void break_file (FILE*)  {}
+#endif
+
+static void remove_partial_files (void)
+{""",
+        marker="static bool claim_ending",
+    )
+    ok &= apply(
+        srep, "60: Ctrl-C (2)",
+        """void signal_handler(int)
+{
+  clear_window_title();
+  error (ERROR_IO, "^Break pressed");
+}
+""",
+        """#ifndef SREP_LIB
+void signal_handler(int)
+{
+  // ytool patch: only what a handler may do. error() closed files in use
+  signal (SIGINT, SIG_IGN);  signal (SIGTERM, SIG_IGN);
+#ifdef SIGBREAK
+  signal (SIGBREAK, SIG_IGN);
+#endif
+  if (!claim_ending())  return;   // the files are done, or being removed
+  static const char msg[] = "\\n  ERROR! ^Break pressed\\n";
+  if (write (2, msg, sizeof(msg)-1) < 0)  {}
+  remove_now();
+#ifdef _WIN32
+  Taskbar_Clear();  EnvResetConsoleTitle();   // the main thread may be using the taskbar object: it is not released
+#endif
+  _exit (ERROR_IO);
+}
+#endif
+""",
+        marker="only what a handler may do",
+    )
+    ok &= apply(
+        srep, "60: Ctrl-C (3)",
+        """#ifndef SREP_LIB   // ytool patch: the library leaves signals to the caller
+  Install_signal_handler(signal_handler);
+#endif
+""",
+        "",
+        marker="ytool patch: before the output exists",
+    ) if "ytool patch: before the output exists" not in read(srep) else True
+    ok &= apply(
+        srep, "60: Ctrl-C (4)",
+        """  FILE *fin = strequ (finame, "-")? SREP_STDIN""",
+        """#ifndef SREP_LIB   // the library leaves signals to the caller
+  Install_signal_handler(signal_handler);   // ytool patch: before the output exists
+#endif
+  FILE *fin = strequ (finame, "-")? SREP_STDIN""",
+        marker="ytool patch: before the output exists",
+    )
+    ok &= apply(
+        srep, "60: Ctrl-C (5)",
+        """partial_fout = fout,  partial_out = foutname;""",
+        """partial_fout = fout,  partial_out = foutname,  break_file (fout);""",
+        marker="break_file (fout);",
+    )
+    ok &= apply(
+        srep, "60: Ctrl-C (6)",
+        """partial_fstat = fstat,  partial_index = index_file;""",
+        """partial_fstat = fstat,  partial_index = index_file,  break_file (fstat);""",
+        marker="break_file (fstat);",
+    )
+    s = read(srep)
+    if "break_file (ftemp);" not in s:
+        old = "partial_ftemp = ftemp,  partial_temp = tempfile;"
+        ok &= s.count(old) == 2
+        write(srep, s.replace(old, "partial_ftemp = ftemp,  partial_temp = tempfile,  break_file (ftemp);"))
+        print("   + 60: Ctrl-C (7)")
+    ok &= apply(
+        deco, "60: Ctrl-C (8)",
+        """partial_vm = vmfile_name;   // ytool patch: removed on error""",
+        """if (vmfile)  partial_vm = vmfile_name,  break_file (vmfile);   // ytool patch: removed on error""",
+        marker="break_file (vmfile);",
+    )
+    ok &= apply(
+        srep, "60: Ctrl-C (9)",
+        """  partial_out = partial_temp = partial_index = partial_vm = NULL;
+  clear_window_title();
+""",
+        "",
+        marker="from here on the files stay",
+    )
+    ok &= apply(
+        srep, "60: Ctrl-C (10)",
+        """  if (errcode)
+  {
+    // Delete output files on error
+""",
+        """#ifndef SREP_LIB
+  if (!claim_ending())  wait_for_the_end();   // ytool patch: a signal is removing them
+#endif
+  clear_window_title();
+  partial_out = partial_temp = partial_index = partial_vm = NULL;   // from here on the files stay
+  if (errcode)
+  {
+    // Delete output files on error
+""",
+        marker="from here on the files stay",
+    )
+    ok &= apply(
+        iocpp, "60: Ctrl-C (11)",
+        """  remove_partial_files();   // ytool patch: no partial output after an error
+""",
+        """#ifndef SREP_LIB
+  if (!claim_ending())  wait_for_the_end();   // ytool patch: the program is ending already
+#endif
+  remove_partial_files();   // ytool patch: no partial output after an error
+""",
+        marker="the program is ending already",
+    )
+    comcpp = os.path.join(root, "Compression", "Common.cpp")
+    ok &= apply(
+        comcpp, "60: Ctrl-C (12)",
+        """void Taskbar_Done  ()                                                 {DefaultTaskbar.Done();}
+""",
+        """void Taskbar_Done  ()                                                 {DefaultTaskbar.Done();}
+void Taskbar_Clear ()                                                 {DefaultTaskbar.SetProgressState(TBPF_NOPROGRESS);}
+""",
+        marker="void Taskbar_Clear ()  ",
+    )
+    ok &= apply(
+        os.path.join(root, "Compression", "Common.h"), "60: Ctrl-C (13)",
+        """void Taskbar_Done  ();
+""",
+        """void Taskbar_Done  ();
+void Taskbar_Clear ();   // ytool patch: Windows only
+""",
+        marker="void Taskbar_Clear ();",
+    )
+    s = read(srep)
+    for name in ("temp", "index", "out", "vm"):
+        s = s.replace(f"remove (partial_{name});", f"remove_output (partial_{name});")
+    write(srep, s)   # 63: never remove a device (1-4)
+    ok &= apply(
+        srep, "63: never remove a device (5)",
+        """      remove(foutname);
+    if (*index_file && cmdmode==COMPRESSION)   // ytool patch: on decode it is an input
+      remove(index_file);""",
+        """      remove_output(foutname);
+    if (*index_file && cmdmode==COMPRESSION)   // ytool patch: on decode it is an input
+      remove_output(index_file);""",
+        marker="remove_output(foutname);",
+    )
+    ok &= apply(
+        srep, "64: -temp= that was never opened",
+        """    fclose(ftemp),
+    remove(tempfile);
+""",
+        """    {if (ftemp)  fclose(ftemp), remove_output(tempfile);}   // ytool patch: -i crashed here
+""",
+        marker="ytool patch: -i crashed here",
+    )
+    ok &= apply(
+        srep, "65: -delete with -i or --verify removed the archive",
+        """  if (warnings==0 && delete_input_files && !strequ(finame,"-"))""",
+        """  if (warnings==0 && delete_input_files && cmdmode!=INFORMATION && !verify && !strequ(finame,"-"))   // ytool patch: they write no output""",
+        marker="ytool patch: they write no output",
+    )
+    ok &= apply(
+        srep, "66: a write error at a seek",
+        """      file_seek (ftemp, block_start);
+      checked_file_write (ftemp, out, origsize1);
+""",
+        """      file_seek (ftemp, block_start);
+      // ytool patch: the seek writes what was buffered; if that fails, only ferror tells (stdout may not seek)
+      if (ferror(ftemp))  {fprintf (stderr, "\\n  ERROR! Can't write to output file (disk full?)"); errcode = ERROR_IO; goto cleanup;}
+      checked_file_write (ftemp, out, origsize1);
+""",
+        marker="the seek writes what was buffered",
+    )
+    ok &= apply(
+        srep, "58: a read error is not the end of the input (15)",
+        """          bufsize = bh[1];
+      }
+      file_seek (fin, 0);
+""",
+        """          bufsize = bh[1];
+      }
+      file_seek (fin, 0);  clearerr (fin);   // ytool patch: the header is read again below
+""",
+        marker="the header is read again below",
+    )
+    ok &= apply(
+        srep, "58: a read error is not the end of the input (16)",
+        """        if (file_read (fstat, statbuf, stat_size) != stat_size)
+          error (ERROR_COMPRESSION, "Decompression problem: the index file %s is shorter than the archive says", index_file);
+""",
+        """        if (file_read (fstat, statbuf, stat_size) != stat_size)
+        {
+          check_read (fstat, index_file);   // ytool patch: 58.16
+          error (ERROR_COMPRESSION, "Decompression problem: the index file %s is shorter than the archive says", index_file);
+        }
+""",
+        marker="ytool patch: 58.16",
+    )
+    ok &= apply(
+        srep, "61: out of memory is an error, not a crash",
+        """  open_closed_std_descriptors();   // ytool patch: before any file is opened
+""",
+        """  open_closed_std_descriptors();   // ytool patch: before any file is opened
+  std::set_terminate (srep_terminate);   // ytool patch: "new" that fails ended in abort(), and left the output
+""",
+        marker="std::set_terminate (srep_terminate)",
+    )
+    ok &= apply(
+        srep, "62: damaged index-LZ footers (1)",
+        """          for (STAT *statend = stat+statsize_buf[i]/sizeof(STAT);  stat<statend;  )
+""",
+        """          STAT *next = stat+statsize_buf[i]/sizeof(STAT);   // ytool patch: a size that is not whole matches read past the list
+          for (STAT *statend = next;  statend-stat >= 4;  )
+""",
+        marker="a size that is not whole matches read past the list",
+    )
+    ok &= apply(
+        srep, "62: damaged index-LZ footers (2)",
+        """          max_ram = mymax(ram,max_ram);
+        }
+
+        char temp1[100]""",
+        """          stat = next;
+          max_ram = mymax(ram,max_ram);
+        }
+
+        char temp1[100]""",
+        marker="          stat = next;",
+    )
+    ok &= apply(
+        srep, "62: damaged index-LZ footers (3)",
+        """      if (INDEX_LZ) {
+        statendptr""",
+        """      if (INDEX_LZ) {
+        if (statsize_ptr == statsize_end)   error (ERROR_COMPRESSION, "Broken SREP compressed file footer in file %s", finame);   // ytool patch: more data than blocks listed
+        statendptr""",
+        marker="more data than blocks listed",
+    )
+
     # --- 14. Version ------------------------------------------------------------
     ok &= apply(
         srep,
-        "version: SREP 4.03",
+        "version: SREP 4.04",
         'char *program_version     = "SREP 3.93a beta", *program_date = "October 11, 2014";',
-        'char *program_version     = "SREP 4.03 (3.93a + ytool fixes)", *program_date = "December 24, 2026";',
-        marker="SREP 4.03",
+        'char *program_version     = "SREP 4.04 (3.93a + ytool fixes)", *program_date = "December 25, 2026";',
+        marker="SREP 4.04",
     )
 
     return 0 if ok else 1

@@ -339,6 +339,27 @@ with `-l16` and data that repeats the same 64 KB, `-m4 -b64kb` wrote past the en
 crashed (found by the fuzzer for section 18; 4.02 crashes too). Patch 57 makes the buffer
 grow, and the decoder's as well, for the `f` archives whose list passes its old limit.
 
+## 20. A read error taken for the end of the input (4.04)
+
+`fread` returns a short count at the end of a file and on an error, and only `ferror` tells
+them apart. srep never asked, in 3.93a or here. With `strace -e inject=read,pread64:error=EIO`
+from the 1st to the 13th read on, 12 methods, file and stdin: 78 of 168 runs of 4.03 wrote an
+archive that decodes to less than the input, with exit 0. Patch 58 asks after every read;
+the same runs give 0. The match searches of `-m4`/`-m5`, which read old data back, are
+checked once at the end of the pass, because the error stays set in the `FILE`.
+
+## 21. Ending from a signal or an uncaught exception (4.04)
+
+The handler called `error()`, which closes the files (`fclose`) while other threads write to
+them, and then `exit()`. That crashed now and then, and a second signal, arriving while the
+first one was cleaning up, ended the program with the output still there. Patch 60: the
+handler ignores further signals, removes the files by name (on Windows after closing their
+handles) and leaves with `_exit`. One flag decides who ends the program, so a signal cannot
+remove the output once the program has decided to keep it, which matters with `-delete`.
+Only regular files are removed (patch 63).
+Patch 61 uses the same way out for `std::bad_alloc`. The library is not affected: it installs
+no handler and already caught exceptions.
+
 ## Limitation that remains, and is not fixable from here
 
 `-m1`, `-m2` and the other suffixes-less methods write an **index-LZ** footer (format

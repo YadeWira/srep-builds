@@ -1,7 +1,7 @@
 # srep-builds
 
 Personal builds of **SREP**, the huge-dictionary LZ77 preprocessor by **Bulat
-Ziganshin**: version **4.03**, which is SREP 3.93a beta (October 11, 2014) with
+Ziganshin**: version **4.04**, which is SREP 3.93a beta (October 11, 2014) with
 fixes, more platforms and a newer command line. The archive format is unchanged.
 Built for [ytool](https://github.com/YadeWira/ytool), which runs srep as an
 external program for `-srep` (`-dd1`..`-dd5`).
@@ -77,6 +77,13 @@ reading stdin need `-s<size>`: without it srep assumes 25 GB and asks for more
 memory than a 32-bit process has.
 
 ## What changed since 3.93a
+
+**4.04**
+- A read error half way through the input (a failing disk or network) was taken for the end
+  of the file: a good archive of the first part, exit 0. It is exit 3 now.
+- `-delete` no longer removes the archive with `-i` or `--verify`, which write no output.
+- `-index=` on a full disk is an error, Ctrl-C always cleans up and never crashes, and not
+  enough memory is exit 5 instead of a crash.
 
 **4.03**
 - `-m3`, `-m4` and `-m5` search with several threads (`-t<N>`; all the cores, up to 16, by
